@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BizTalk to Node.js skill map</title>
+<meta name="claude:search" content="A plain reference for developers on the BizTalk to Node.js migration. It restates the agreed ten-step process, lists the skills it needs split into those already in KAccelerate, those coming with KIT, and those built for this migration, and explains what each skill does and why, based on the approach document. Meant to be adapted, not set in stone.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a plain, well-set internal memo for developers
+   IDEA a reference sheet: process, then the skill inventory, then what each skill is for
+   PICTURE the step-by-skill table summing up who covers each step
+   COLOUR white, black, one sober blue #1f4e9c; dark: near-black with light blue
+   TYPE Inter throughout, four sizes
+   LAYOUT single column up to 980px; tables full width; stacked rows on phones */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121417);--ink:light-dark(#16181c,#e7e9ec);--muted:light-dark(#555b63,#a7adb5);--line:light-dark(#dde1e6,#2c3138);--blue:light-dark(#1f4e9c,#8fb4ee);--tint:light-dark(#f3f6fb,#1a2029)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+main{max-width:980px;margin:0 auto;padding:clamp(28px,5vw,56px) max(4vw,16px) 48px}
+h1{font-size:clamp(30px,4.5vw,40px);line-height:1.1;letter-spacing:-.02em;margin:0 0 14px}
+h2{font-size:24px;line-height:1.2;letter-spacing:-.01em;margin:44px 0 10px}
+h3{font-size:18px;margin:26px 0 6px}
+p{margin:0 0 12px;max-width:72ch}
+a{color:var(--blue)}
+code{font-family:ui-monospace,Consolas,monospace;font-size:.88em;background:var(--tint);padding:1px 5px;border-radius:4px;white-space:nowrap}
+.note{border-left:4px solid var(--blue);background:var(--tint);padding:14px 18px;margin:18px 0 8px;border-radius:0 6px 6px 0}
+.note p{margin:0 0 8px}.note p:last-child{margin:0}
+.counts{display:grid;grid-template-columns:repeat(auto-fit,minmax(13em,1fr));gap:12px;margin:16px 0 4px}
+.counts div{border:1px solid var(--line);border-radius:6px;padding:12px 14px}
+.counts b{display:block;font-size:28px;line-height:1.1;color:var(--blue)}
+.counts span{color:var(--muted);font-size:14px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px;margin-top:8px}
+th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--line)}
+th{font-size:13px;font-weight:600;color:var(--muted)}
+td.n{white-space:nowrap;font-weight:600}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:1px 7px;border-radius:10px;margin:1px 2px 1px 0;white-space:nowrap}
+.ka{background:light-dark(#eceff3,#2a2f36);color:var(--ink)}
+.kit{background:light-dark(#fff1dc,#3a2e1a);color:light-dark(#7a4b00,#f2c98a)}
+.ours{background:light-dark(#e3ecfa,#1d2f4d);color:var(--blue)}
+.muted{color:var(--muted)}
+.why{color:var(--muted);font-size:14px}
+footer{max-width:980px;margin:0 auto;padding:0 max(4vw,16px) 40px;color:var(--muted);font-size:14px}
+@media(max-width:600px){table{font-size:14px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:6.5em}.stack td::before{content:attr(data-l);float:inline-start;width:6em;margin-inline-start:-6.5em;color:var(--muted);font-weight:600;font-size:13px}.stack td:empty{display:none}code{white-space:normal}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<main>
+  <h1>BizTalk to Node.js: the skills behind the agreed process</h1>
+  <p>This page restates the migration process we agreed in the solution approach, lists the AI skills that process needs, says which ones already exist and which we built, and explains what each skill does and why.</p>
+  <div class="note">
+    <p><b>Use this as a reference, not a rulebook.</b> It describes one way to run the agreed approach with Claude Code or GitHub Copilot. Every project has its own environments, access rules, tools and constraints, so adapt the steps, the skills and the tools to fit, and operationalize them for your project.</p>
+    <p>Nothing here is set in stone. If a skill doesn't fit, change it, replace it or skip it, and write down why. None of this is a one-click migration: people still make the decisions, grant access and switch traffic.</p>
+  </div>
+
+  <h2>The process we agreed</h2>
+  <p>Record what BizTalk does, match it in Node.js, then switch. <b>An interface is done when Node.js returns the same output as BizTalk for the same recorded input, errors included.</b> The work runs in four phases and ten steps.</p>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th>Step</th><th>What happens</th><th>Done when</th></tr></thead>
+    <tbody id="process"></tbody>
+  </table></div>
+
+  <h2>The skills it needs: 34 in three groups</h2>
+  <p>The approach names the K-Square delivery skills it relies on, and marks five pieces as <i>to build</i>. Together that is 34 skills:</p>
+  <div class="counts">
+    <div><b>20</b><span class="tag ka">Already in KAccelerate</span><br><span>The approach's delivery skills from the ks-ba, ks-fde, ks-product and ks-ops plugins.</span></div>
+    <div><b>4</b><span class="tag kit">KIT</span><br><span>The testing skills. They come separately, from the KIT team.</span></div>
+    <div><b>10</b><span class="tag ours">Built for this migration</span><br><span>The approach's <i>to build</i> items, plus three skills that fill gaps. Each one hands off to the others.</span></div>
+  </div>
+  <p class="muted" style="font-size:14px">The approach calls all the K-Square skills "KIT skills". On this page, <b>KIT</b> means only the four testing skills that come with KIT. Everything else is <b>KAccelerate</b>.</p>
+
+  <h3>Which skills cover each step</h3>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th>Step</th><th>Built for this migration</th><th>KAccelerate</th><th>KIT</th></tr></thead>
+    <tbody id="bystep"></tbody>
+  </table></div>
+
+  <h2>Skills we built: what each does and why</h2>
+  <p>These cover the BizTalk-specific work the approach marks <i>to build</i>, plus the coordination that ties the steps together. Each one prepares inputs for the KAccelerate and KIT skills (in a <code>handoff.md</code> per interface) instead of doing their job.</p>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th>Skill</th><th>Step</th><th>What it does</th><th>Why (from the approach)</th></tr></thead>
+    <tbody id="ours"></tbody>
+  </table></div>
+
+  <h2>Skills already in KAccelerate: what each does here</h2>
+  <p>Use these as they are. The approach names each one at the step shown. They run in Copilot once they are loaded into <code>.github/skills</code>, which is part of step 0.</p>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th>Skill</th><th>Plugin</th><th>Step</th><th>What it does in this process</th></tr></thead>
+    <tbody id="ka"></tbody>
+  </table></div>
+
+  <h2>KIT skills (coming separately): what each does here</h2>
+  <p>The KIT team delivers these. Our skills hand them the specs, the case examples and the UI journeys, and read their results back for the health report.</p>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th>Skill</th><th>Step</th><th>What it does in this process</th></tr></thead>
+    <tbody id="kit"></tbody>
+  </table></div>
+
+  <h2>Where to find the built skills</h2>
+  <p>They are in the <code>biztalk-to-node-skills</code> pack, together with a small toolkit (<code>tools/bt2node</code>) that does the mechanical work: inventory, capture, mock back ends, replay, comparison and masking. <code>node install.mjs &lt;repo&gt;</code> puts the skills where Claude Code and GitHub Copilot both find them. The pack's README has the details. Like everything on this page, treat it as a starting point and change it to suit your project.</p>
+</main>
+<footer>A reference based on the agreed solution approach. Adapt it to your project's needs and constraints.</footer>
+
+<script>
+{
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+const process=[
+['0','Get access and set up the tools','Gather BizTalk source, binding exports, database read access and a non-production BizTalk environment; create the repo; load the skills into Copilot.','All access is granted and Copilot runs the skills'],
+['1','List and score every interface','Health Monitor run, exports, an inventory with volumes, cross-checked with Microsoft’s Migration Agent.','Every interface is listed and scored 1–5'],
+['2','Pull contracts from the code','Schemas to JSON Schema, WSDL to OpenAPI, bindings to AsyncAPI, maps to XSLT and mapping sheets, orchestrations to rules and state models; count scripting and custom functoids.','Draft contracts in specs/contracts; RUL, STA and MAP files written'],
+['3','Record real traffic','From the tracking database, at the endpoints, and from UI journeys; mask personal data; record volumes, response times and error rates.','Every interface has real input/output pairs and a baseline'],
+['4','Turn recordings into tests','Replay tests proven against BizTalk, contract tests, UI tests, and a health report of today’s system.','Every interface has a passing replay suite; the client has the health report'],
+['5','Settle every gap with the client','Dead code, undocumented behaviour and bugs, each decided by the client.','The client signs off the contracts and rules'],
+['6','Fix the target design','One Node.js pattern for each BizTalk part, with ADRs.','The design and its ADRs are approved'],
+['7','Migrate one interface as a pilot','Take it through steps 2–6, build it, measure the match rate and effort.','Go / no-go'],
+['8','Build the rest in waves','Contracts, then shared platform, then interfaces, simplest first; CI blocks until replay tests pass.','Interfaces built and passing'],
+['9','Run both side by side, then switch','Compare live outputs, move one interface at a time with a rollback plan, then switch BizTalk off.','Every interface live on Node.js']];
+document.getElementById('process').innerHTML=process.map(p=>`<tr><td class="n">${p[0]}&nbsp; ${esc(p[1])}</td><td>${esc(p[2])}</td><td>${esc(p[3])}</td></tr>`).join('');
+
+const t=(c,names)=>names.length?names.map(n=>`<span class="tag ${c}">${esc(n)}</span>`).join(' '):'<span class="muted">—</span>';
+const bystep=[
+['0 Access and set-up',['migration-guide'],[],[]],
+['1 List and score',['survey-biztalk','write-health-report'],[],[]],
+['2 Pull contracts',['extract-biztalk'],['design-api-contract','map-data','catalogue-rules','map-states','write-decision-table'],[]],
+['3 Record traffic',['capture-traffic'],[],['automate-tests']],
+['4 Tests and health report',['build-replay-suite','write-health-report'],[],['set-up-test-framework','design-tests','automate-tests','trace-coverage']],
+['5 Gaps and sign-off',['find-gaps'],['map-as-is-to-be','track-decisions','extract-requirements','create-stories'],[]],
+['6 Target design',['map-biztalk-to-node'],['design-solution','write-adr','design-deployment','review-security','set-up-pipeline'],[]],
+['7 Pilot',['check-parity'],['build-story','review-code'],[]],
+['8 Waves',['check-parity'],['plan-waves','build-story','review-code'],[]],
+['9 Run both, switch',['run-side-by-side'],['audit-nfrs','plan-release','plan-data-migration'],[]]];
+document.getElementById('bystep').innerHTML=bystep.map(r=>`<tr><td class="n">${esc(r[0])}</td><td>${t('ours',r[1])}</td><td>${t('ka',r[2])}</td><td>${t('kit',r[3])}</td></tr>`).join('');
+
+const ours=[
+['migration-guide','0, and throughout','Lists what’s still missing (access, environments, the runner machine), checks the tools work once access arrives, and tracks where every interface stands and what to do next.','Step 0 needs all access granted and the skills running. Across ten steps and many interfaces, someone has to keep track. Not a named <i>to build</i> item; it holds the process together.'],
+['survey-biztalk','1','Exports bindings, builds an inventory of apps, ports, orchestrations, maps and volumes, and scores each interface 1–5 with reasons, counting scripting and custom functoids.','Step 1: “every interface is listed and scored 1–5; the scores drive the estimate”. Part of the <i>to build</i> item <b>biztalk-extract</b>.'],
+['extract-biztalk','2','Pulls BizTalk-only facts: bindings to AsyncAPI, compiled map XSLT, functoid counts, orchestration and custom C# notes. Hands them to the KAccelerate skills that write the contracts and the RUL, STA and MAP files.','Step 2 marks bindings to AsyncAPI and pipeline/C# notes as <i>to build · biztalk-extract</i>, and asks for the scripting functoids to be counted for the estimate.'],
+['capture-traffic','3','Exports real messages from the tracking database, records HTTP/SOAP endpoints with a recording proxy, turns them into replay cases, masks personal data and measures volume, speed and error baselines.','Step 3: <i>to build · payload capture</i>. Every interface needs real input/output pairs plus a volume, speed and error baseline, with personal data masked before it reaches the repo or any AI model.'],
+['build-replay-suite','4','Replays the cases through non-production BizTalk with back ends simulated from the recordings, checks the results against production, and gets the expected results approved by a person.','Step 4: <i>to build · replay harness</i>, “send each recorded input to BizTalk and check it still gives the recorded output”. Later, Node.js must pass the same suite.'],
+['write-health-report','1 and 4','Collects BizTalk Health Monitor findings, suspended and failed messages and error trends, and adds the replay results and the KIT test coverage per interface.','Step 4 asks for a health report of today’s system with these items. The approach names no skill for it.'],
+['find-gaps','5','Compares what the code says with what the recordings show, and lists dead-code candidates, undocumented behaviour and suspected bugs, with evidence. Hands them to track-decisions for the client to decide.','Step 5: “find the gaps; the client decides each one”. Finding them needs the replay evidence; deciding and recording them stays with the KAccelerate skills.'],
+['map-biztalk-to-node','6','The pattern table: which Node.js pattern builds each BizTalk part (orchestration, port, correlation, map, pipeline, rules, suspended messages), plus the decisions each pattern raises for the design and ADRs.','Step 7 asks for the step 6 table packaged as a skill: <i>to build · pattern-mapping reference</i>.'],
+['check-parity','7 and 8','Replays the approved suite against the Node.js build, diagnoses every difference until nothing is left unexplained, runs the CI check that blocks merges, and measures the pilot.','Steps 7–8: <i>to build · parity comparer</i>. “CI blocks an interface until its replay tests pass, error cases included”, and the pilot’s match rate decides go / no-go.'],
+['run-side-by-side','9','Runs BizTalk and Node.js side by side on live inputs, pairs and compares their outputs automatically, and hands the evidence and cutover rules to the release plan.','Step 9: “send the same live inputs to BizTalk and Node.js and compare the outputs automatically”, one interface at a time.']];
+document.getElementById('ours').innerHTML=ours.map(r=>`<tr><td class="n"><span class="tag ours">${esc(r[0])}</span></td><td>${esc(r[1])}</td><td>${esc(r[2])}</td><td class="why">${r[3]}</td></tr>`).join('');
+
+const ka=[
+['design-api-contract','ks-fde','2','Turns the schemas and WSDLs (from extract-biztalk) into JSON Schema and OpenAPI 3.1 contracts in specs/contracts.'],
+['map-data','ks-ba','2','Writes the field-by-field mapping sheet (MAP file) for each BizTalk map.'],
+['catalogue-rules','ks-ba','2','Writes the business rules found in orchestrations and rule policies as a rules catalogue (RUL file).'],
+['map-states','ks-ba','2','Writes the status models found in orchestrations (STA file).'],
+['write-decision-table','ks-ba','2','Writes decision tables for rules with several interacting conditions.'],
+['map-as-is-to-be','ks-ba','5','Lays out today’s behaviour against the target, as the basis for client decisions.'],
+['track-decisions','ks-ba','5','Records each gap as a client decision and tracks the answer.'],
+['extract-requirements','ks-ba','5','Turns the signed-off contracts and rules into requirements.'],
+['create-stories','ks-ba','5','Creates the backlog stories for building each interface.'],
+['design-solution','ks-fde','6','Writes the target design for the Node.js services, using the pattern table.'],
+['write-adr','ks-fde','6','Records each design decision as an ADR.'],
+['design-deployment','ks-fde','6','Designs environments and deployment.'],
+['review-security','ks-fde','6','Reviews the design for security.'],
+['set-up-pipeline','ks-ops','6','Sets up the CI/CD pipeline, including the replay check that blocks merges.'],
+['build-story','ks-fde','7, 8','Builds each story in Node.js, test first.'],
+['review-code','ks-fde','7, 8','Reviews each change before merge.'],
+['plan-waves','ks-product','8','Orders the stories into waves: contracts, shared platform, then interfaces.'],
+['audit-nfrs','ks-fde','9','Checks non-functional needs, including load at production volume.'],
+['plan-release','ks-ops','9','Plans each cutover and its rollback, one interface at a time.'],
+['plan-data-migration','ks-ba','9','Plans moving reference and in-flight data.']];
+document.getElementById('ka').innerHTML=ka.map(r=>`<tr><td class="n"><span class="tag ka">${esc(r[0])}</span></td><td>${esc(r[1])}</td><td>${esc(r[2])}</td><td>${esc(r[3])}</td></tr>`).join('');
+
+const kit=[
+['set-up-test-framework','4','Sets up the test runners and structure for contract and UI tests.'],
+['design-tests','4','Designs the tests: risks, levels and priorities.'],
+['automate-tests','3, 4','Records the UI journeys (HAR) that capture-traffic matches to BizTalk messages, and automates the UI and contract tests (Playwright, Schemathesis, Pact).'],
+['trace-coverage','4','Reports test coverage per requirement and interface. The health report includes it.']];
+document.getElementById('kit').innerHTML=kit.map(r=>`<tr><td class="n"><span class="tag kit">${esc(r[0])}</span></td><td>${esc(r[1])}</td><td>${esc(r[2])}</td></tr>`).join('');
+}
+</script>
+</body>
+</html>
