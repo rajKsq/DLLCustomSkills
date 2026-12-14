@@ -1,0 +1,13 @@
+{
+  "name": "bt2node",
+  "version": "0.1.0",
+  "description": "Instruments for migrating BizTalk Server interfaces to Node.js: inventory, capture, mask, mock, replay, parity diff.",
+  "type": "module",
+  "bin": { "bt2node": "bin/bt2node.mjs" },
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test --test-timeout=90000 test/unit.test.mjs test/e2e.test.mjs test/fixes.test.mjs test/review2.test.mjs"
+  },
+  "license": "UNLICENSED",
+  "private": true
+}

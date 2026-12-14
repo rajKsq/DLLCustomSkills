@@ -1,0 +1,55 @@
+# Replay gate for Azure Pipelines: an interface can't merge while its replay suite has unexplained differences, cases
+# without approved expected results, or expected results/rules changed since approval (--strict). Add path filters per
+# interface (trigger.paths) to check only the interfaces a change touches.
+# Protect the evidence: use required reviewers / branch policies so changes to migration/interfaces/*/expected/**,
+# */rules.json and */expected/APPROVAL.json need review by the people who approve expected results.
+# Copy to azure-pipelines/replay-check.yml, add it as a pipeline and as a branch policy, and fill in the TODO.
+trigger:
+  branches: { include: [main] }
+pr:
+  branches: { include: ['*'] }
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - task: NodeTool@0
+    inputs: { versionSpec: '20.x' }
+
+  - script: npm test --prefix tools/bt2node
+    displayName: Toolkit self-test
+
+  - script: node tools/bt2node/bin/bt2node.mjs scan migration
+    displayName: Personal-data scan (a backstop; masking happens inside the client network)
+
+  - script: |
+      node tools/bt2node/bin/bt2node.mjs mock --port 8099 > mock.log 2>&1 &
+      for i in $(seq 1 30); do curl -sf http://localhost:8099/__mock/health && break; sleep 1; done
+    displayName: Start the back-end mock
+
+  - script: |
+      echo "TODO: install and start the services, e.g. npm ci && npm run start:test &"
+      echo "      outbound base URLs -> http://localhost:8099/<backend>"
+    displayName: Start the Node.js services against the mock
+
+  - script: |
+      status=0
+      for dir in migration/interfaces/*/; do
+        # opt-in per interface: set "gate": true in interface.json when its Node.js build starts
+        gated=$(node -e "try{console.log(require(require('path').resolve(process.argv[1],'interface.json')).gate===true)}catch{console.log(false)}" "$dir")
+        [ "$gated" = "true" ] || continue
+        node tools/bt2node/bin/bt2node.mjs check --interface "$dir" --target node --label ci --strict --require-error-cases || status=1
+      done
+      exit $status
+    displayName: Replay check per interface
+
+  - task: PublishTestResults@2
+    condition: always()
+    inputs:
+      testResultsFormat: JUnit
+      testResultsFiles: 'migration/interfaces/*/runs/ci/junit.xml'
+      testRunTitle: Replay parity
+
+  - publish: migration
+    artifact: replay-reports
+    condition: always()

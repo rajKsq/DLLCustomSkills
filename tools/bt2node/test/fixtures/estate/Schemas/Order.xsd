@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-16"?>
+<xs:schema xmlns="http://contoso.com/orders" xmlns:b="http://schemas.microsoft.com/BizTalk/2003" xmlns:ns0="https://Contoso.Orders.PropertySchema" targetNamespace="http://contoso.com/orders" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:annotation>
+    <xs:appinfo>
+      <b:imports><b:namespace prefix="ns0" uri="https://Contoso.Orders.PropertySchema" location=".\PropertySchema.xsd" /></b:imports>
+    </xs:appinfo>
+  </xs:annotation>
+  <xs:element name="Order">
+    <xs:annotation><xs:appinfo><b:properties><b:property name="ns0:Region" xpath="/*[local-name()='Order']/*[local-name()='Region']" /></b:properties></xs:appinfo></xs:annotation>
+    <xs:complexType><xs:sequence>
+      <xs:element name="Id" type="xs:string" />
+      <xs:element name="Region" type="xs:string" />
+      <xs:element name="Amount" type="xs:decimal" />
+    </xs:sequence></xs:complexType>
+  </xs:element>
+</xs:schema>

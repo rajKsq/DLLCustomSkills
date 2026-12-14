@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<BindingInfo xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" Assembly="Microsoft.BizTalk.Deployment" Version="3.5.1.0" BindingStatus="FullyBound" BoundEndpoints="4" TotalEndpoints="4">
+  <Timestamp>2026-11-02T10:00:00</Timestamp>
+  <ModuleRefCollection>
+    <ModuleRef Name="[Application:Orders]" Version="" Culture="" PublicKeyToken="" FullName="[Application:Orders], Version=, Culture=, PublicKeyToken=">
+      <Services />
+      <TrackedSchemas />
+    </ModuleRef>
+    <ModuleRef Name="Contoso.Orders.Orchestrations" Version="1.0.0.0" Culture="neutral" PublicKeyToken="abcdef0123456789" FullName="Contoso.Orders.Orchestrations, Version=1.0.0.0, Culture=neutral, PublicKeyToken=abcdef0123456789">
+      <Services>
+        <Service Name="Contoso.Orders.Orchestrations.ProcessOrder" State="Started" TrackingOption="ServiceStartEnd MessageSendReceive OrchestrationEvents">
+          <Ports>
+            <Port Name="RcvOrder" Modifier="1" BindingOption="1">
+              <SendPortRef xsi:nil="true" />
+              <DistributionListRef xsi:nil="true" />
+              <ReceivePortRef Name="RP_Orders" />
+            </Port>
+            <Port Name="SndSap" Modifier="2" BindingOption="1">
+              <SendPortRef Name="SP_SAP_Order" />
+              <DistributionListRef xsi:nil="true" />
+              <ReceivePortRef xsi:nil="true" />
+            </Port>
+          </Ports>
+          <Roles />
+          <Host Name="BizTalkServerApplication" NTGroupName="BizTalk Application Users" Type="1" Trusted="false" />
+        </Service>
+      </Services>
+      <TrackedSchemas />
+    </ModuleRef>
+  </ModuleRefCollection>
+  <SendPortCollection>
+    <SendPort Name="SP_SAP_Order" IsStatic="true" IsTwoWay="true" BindingOption="0">
+      <TransmitPipeline Name="Microsoft.BizTalk.DefaultPipelines.XMLTransmit" FullyQualifiedName="Microsoft.BizTalk.DefaultPipelines.XMLTransmit, Microsoft.BizTalk.DefaultPipelines" Type="2" TrackingOption="None" />
+      <PrimaryTransport>
+        <Address>http://sap-gw.contoso.local/orders/create</Address>
+        <TransportType Name="WCF-BasicHttp" Capabilities="899" ConfigurationClsid="467c1a52-373f-4f09-9008-27af6b985f14" />
+        <TransportTypeData>&lt;CustomProps /&gt;</TransportTypeData>
+        <RetryCount>3</RetryCount>
+        <RetryInterval>5</RetryInterval>
+        <ServiceWindowEnabled>false</ServiceWindowEnabled>
+        <Primary>true</Primary>
+        <OrderedDelivery>false</OrderedDelivery>
+      </PrimaryTransport>
+      <SecondaryTransport>
+        <Address />
+        <RetryCount>3</RetryCount>
+        <RetryInterval>5</RetryInterval>
+      </SecondaryTransport>
+      <ReceivePipeline Name="Microsoft.BizTalk.DefaultPipelines.XMLReceive" FullyQualifiedName="Microsoft.BizTalk.DefaultPipelines.XMLReceive, Microsoft.BizTalk.DefaultPipelines" Type="1" TrackingOption="None" />
+      <Tracking>0</Tracking>
+      <Filter />
+      <Transforms />
+    </SendPort>
+    <SendPort Name="SP_Archive" IsStatic="true" IsTwoWay="false" BindingOption="0">
+      <TransmitPipeline Name="Microsoft.BizTalk.DefaultPipelines.PassThruTransmit" FullyQualifiedName="Microsoft.BizTalk.DefaultPipelines.PassThruTransmit, Microsoft.BizTalk.DefaultPipelines" Type="2" TrackingOption="None" />
+      <PrimaryTransport>
+        <Address>\\fs01\archive\orders\%MessageID%.xml</Address>
+        <TransportType Name="FILE" Capabilities="11" ConfigurationClsid="5e49e3a6-b4fc-4077-b44c-22f34a242fdb" />
+        <RetryCount>3</RetryCount>
+        <RetryInterval>5</RetryInterval>
+        <OrderedDelivery>true</OrderedDelivery>
+      </PrimaryTransport>
+      <Filter>&lt;?xml version="1.0" encoding="utf-16"?&gt;&lt;Filter xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"&gt;&lt;Group&gt;&lt;Statement Property="BTS.ReceivePortName" Operator="0" Value="RP_Orders" /&gt;&lt;/Group&gt;&lt;Group&gt;&lt;Statement Property="Contoso.Orders.Region" Operator="0" Value="EU" /&gt;&lt;Statement Property="BTS.MessageType" Operator="6" /&gt;&lt;/Group&gt;&lt;/Filter&gt;</Filter>
+      <Transforms />
+    </SendPort>
+    <SendPort Name="SP_Notify_Dynamic" IsStatic="false" IsTwoWay="false" BindingOption="0">
+      <TransmitPipeline Name="Microsoft.BizTalk.DefaultPipelines.XMLTransmit" Type="2" />
+      <Filter />
+    </SendPort>
+  </SendPortCollection>
+  <DistributionListCollection />
+  <ReceivePortCollection>
+    <ReceivePort Name="RP_Orders" IsTwoWay="false" BindingOption="0">
+      <Description xsi:nil="true" />
+      <ReceiveLocations>
+        <ReceiveLocation Name="RL_Orders_File">
+          <Address>\\fs01\in\orders\*.xml</Address>
+          <PublicAddress />
+          <Primary>true</Primary>
+          <ReceivePipeline Name="Contoso.Orders.Pipelines.RcvOrders" FullyQualifiedName="Contoso.Orders.Pipelines.RcvOrders, Contoso.Orders.Pipelines" Type="1" />
+          <ReceiveLocationTransportType Name="FILE" Capabilities="11" />
+          <Enable>true</Enable>
+          <ReceiveHandler Name="BizTalkServerApplication" HostTrusted="false" />
+        </ReceiveLocation>
+      </ReceiveLocations>
+      <SendPipelineData xsi:nil="true" />
+      <Transforms>
+        <Transform FullName="Contoso.Orders.Maps.OrderToSap" AssemblyQualifiedName="Contoso.Orders.Maps.OrderToSap, Contoso.Orders.Maps" />
+      </Transforms>
+    </ReceivePort>
+  </ReceivePortCollection>
+  <PartyCollection xsi:nil="true" />
+</BindingInfo>

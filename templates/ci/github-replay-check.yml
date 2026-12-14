@@ -1,0 +1,56 @@
+# Replay gate: an interface can't merge while its replay suite has unexplained differences, cases without approved
+# expected results, or expected results/rules changed since approval (--strict). To check only the interfaces a change
+# touches, add path filters per interface (paths: services/<svc>/**, migration/interfaces/<slug>/**).
+# Protect the evidence: use CODEOWNERS and branch protection so changes to migration/interfaces/*/expected/**,
+# */rules.json and */expected/APPROVAL.json need review by the people who approve expected results.
+# Copy to .github/workflows/replay-check.yml and fill in the two TODOs.
+name: replay-check
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+
+      - name: Toolkit self-test
+        run: npm test --prefix tools/bt2node
+
+      - name: Personal-data scan (a backstop; masking happens inside the client network)
+        run: node tools/bt2node/bin/bt2node.mjs scan migration
+
+      - name: Start the back-end mock
+        run: |
+          node tools/bt2node/bin/bt2node.mjs mock --port 8099 > mock.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:8099/__mock/health && break; sleep 1; done
+
+      - name: Start the Node.js services with outbound endpoints pointed at the mock
+        run: |
+          echo "TODO: install and start the services, e.g. npm ci && npm run start:test &"
+          echo "      outbound base URLs -> http://localhost:8099/<backend>"
+
+      - name: Replay check per interface
+        run: |
+          status=0
+          for dir in migration/interfaces/*/; do
+            # opt-in per interface: set "gate": true in interface.json when its Node.js build starts
+            gated=$(node -e "try{console.log(require(require('path').resolve(process.argv[1],'interface.json')).gate===true)}catch{console.log(false)}" "$dir")
+            [ "$gated" = "true" ] || continue
+            node tools/bt2node/bin/bt2node.mjs check --interface "$dir" --target node --label ci --strict --require-error-cases || status=1
+          done
+          exit $status
+
+      - name: Publish reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: replay-reports
+          path: |
+            migration/interfaces/*/runs/ci/report.md
+            migration/interfaces/*/runs/ci/junit.xml
+            mock.log

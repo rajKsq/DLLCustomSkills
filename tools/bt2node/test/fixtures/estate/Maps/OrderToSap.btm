@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-16"?>
+<mapsource Name="BizTalk Map" BizTalkServerMapperTool_Version="2.0" Version="2" XRange="100" YRange="420" OmitXmlDeclaration="Yes" TreatElementsAsRecords="No" OptimizeValueMapping="Yes" GenerateDefaultFixedNodes="Yes" PreserveSequenceOrder="No" IgnoreNamespacesForLinks="Yes" method="xml" xmlVersion="1.0" IgnoreNamespacesForLinks="Yes">
+  <SrcTree RootNode_Name="Order">
+    <Reference Location="Contoso.Orders.Schemas.Order" />
+  </SrcTree>
+  <TrgTree RootNode_Name="SapOrder">
+    <Reference Location="Contoso.Orders.Schemas.SapOrder" />
+  </TrgTree>
+  <ScriptTypePrecedence>
+    <CSharp Enabled="Yes" />
+    <ExternalAssembly Enabled="Yes" />
+    <Xslt Enabled="Yes" />
+  </ScriptTypePrecedence>
+  <TreeValues>
+    <TestValues />
+    <ConstantValues />
+  </TreeValues>
+  <Pages>
+    <Page Name="Page 1">
+      <Links>
+        <Link LinkID="1" LinkFrom="/*[local-name()='Order']/*[local-name()='Id']" LinkTo="/*[local-name()='SapOrder']/*[local-name()='OrderNo']" />
+        <Link LinkID="2" LinkFrom="1" LinkTo="/*[local-name()='SapOrder']/*[local-name()='Created']" />
+        <Link LinkID="3" LinkFrom="2" LinkTo="/*[local-name()='SapOrder']/*[local-name()='Total']" />
+      </Links>
+      <Functoids>
+        <Functoid FunctoidID="1" Functoid-FID="260" Functoid-Name="Scripting" X-Cell="50" Y-Cell="200">
+          <Input-Parameters />
+          <ScripterCode>
+            <Script Language="CSharp"><![CDATA[public string Now() { return System.DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss"); }]]></Script>
+          </ScripterCode>
+        </Functoid>
+        <Functoid FunctoidID="2" Functoid-FID="260" Functoid-Name="Scripting" X-Cell="50" Y-Cell="210">
+          <Input-Parameters />
+          <ScripterCode>
+            <Script Language="ExternalAssembly" Assembly="Contoso.Helpers, Version=1.0.0.0" Class="Contoso.Helpers.Money" Function="Round2" AssemblyPath="" />
+          </ScripterCode>
+        </Functoid>
+        <Functoid FunctoidID="3" Functoid-FID="6001" Functoid-Name="Contoso Lookup" X-Cell="70" Y-Cell="230">
+          <Input-Parameters />
+        </Functoid>
+        <Functoid FunctoidID="4" Functoid-FID="107" Functoid-Name="String Concatenate" X-Cell="60" Y-Cell="220">
+          <Input-Parameters />
+        </Functoid>
+      </Functoids>
+    </Page>
+  </Pages>
+</mapsource>

@@ -1,0 +1,26 @@
+{
+  "slug": "<slug>",
+  "gate": false,
+  "biztalk": { "application": "", "receivePorts": [], "orchestrations": [] },
+  "capture": {
+    "trigger": [],
+    "backends": {},
+    "outputs": {},
+    "groupBy": "interchange"
+  },
+  "mock": { "admin": "http://localhost:8099" },
+  "settleMs": 3000,
+  "timeoutMs": 60000,
+  "targets": {
+    "biztalk": {
+      "entry": { "kind": "file", "folder": "", "fileName": "{case}.xml" },
+      "outputs": [],
+      "_outcomeCommand_example": "powershell -NoProfile -File ../../../tools/bt2node/powershell/Get-BtInstances.ps1 -Service '<Namespace>.*' -Since '{since}' -AsOutcome"
+    },
+    "node": {
+      "entry": { "kind": "http", "url": "http://localhost:7071/api/<slug>", "method": "POST" },
+      "outputs": [],
+      "_outcomeCommand_example": "node ../../../scripts/dlq-outcome.mjs <queue> {case}   (prints {\"status\":\"suspended\"} when the message was dead-lettered)"
+    }
+  }
+}
