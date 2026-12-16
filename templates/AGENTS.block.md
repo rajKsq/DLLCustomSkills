@@ -19,10 +19,10 @@ This repository migrates BizTalk Server interfaces to Node.js. The method is to 
   | `check-parity` | Node.js vs BizTalk, and the CI gate |
   | `run-side-by-side` | Live comparison |
 
-- **The KAccelerate skills** (20 skills in the plugins `ks-ba`, `ks-fde`, `ks-product` and `ks-ops`, already available) write contracts, RUL/STA/MAP/DT files, decisions, requirements, stories, designs and ADRs. They also build, review and release.
-- **The KIT testing skills** (`set-up-test-framework`, `design-tests`, `automate-tests`, `trace-coverage`) come separately, from the KIT team. They cover contract and UI tests.
-  - When work belongs to one of these skills and it's available, hand it over using the interface's `handoff.md`.
-  - When it isn't available, write the inputs to `handoff.md`. Don't do its job.
+- **The KAccelerate skills** (20, from the plugins `ks-ba`, `ks-fde`, `ks-product` and `ks-ops`) write contracts, RUL/STA/MAP/DT files, decisions, requirements, stories, designs and ADRs. They also build, review and release.
+- **The KIT testing skills** (`set-up-test-framework`, `design-tests`, `automate-tests`, `trace-coverage`) cover contract and UI tests.
+  - Both sets are installed with this pack, adapted to run here. Before running one, read `tools/kaccelerate/COPILOT.md`, and start from the interface's `handoff.md`.
+  - This pack's skills prepare those inputs and don't do the other skills' jobs.
 - **People** grant access, approve expected results and designs, decide gaps, and switch traffic.
 
 **Where things are:**

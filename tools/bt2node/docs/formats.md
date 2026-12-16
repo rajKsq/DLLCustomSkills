@@ -32,7 +32,7 @@ migration/
     rules.json              comparison rules, each with a reason
     runs/                   replay runs (git-ignored)
     reports/                prove, check (--keep) and live comparison reports (committed; kept for sign-off)
-specs/contracts/            AsyncAPI from bindings (extract-biztalk); JSON Schema / OpenAPI from KAccelerate
+docs/                       KAccelerate's specs (contracts in docs/api/, rules, ADRs, the client register): see Interop
 ```
 
 An interface **slug** is short and stable, in kebab-case (`order-to-sap`). Use the same slug everywhere.
@@ -183,18 +183,20 @@ Prefer `"default": "token"` with an explicit keep-list, because names and addres
 
 ## AsyncAPI
 
-`bt2node asyncapi --inventory migration/inventory.json --app <app> --out specs/contracts/<app>.asyncapi.yaml` drafts an AsyncAPI 3.0 file: one channel per receive location and send port, with addresses, adapters and decoded subscription filters. Payload schemas are left as references to fill in.
+`bt2node asyncapi --inventory migration/inventory.json --app <app> --out docs/api/<app>.asyncapi.yaml` drafts an AsyncAPI 3.0 file: one channel per receive location and send port, with addresses, adapters and decoded subscription filters. Payload schemas are left as references to fill in.
 
 ## Interop with the other skills
 
-**KAccelerate** (20 skills, already available): `ks-ba`, `ks-fde`, `ks-product` and `ks-ops`. **KIT testing** (4 skills, from the KIT team): `set-up-test-framework`, `design-tests`, `automate-tests`, `trace-coverage`.
+**KAccelerate** (20 skills, from `ks-ba`, `ks-fde`, `ks-product` and `ks-ops`) and **KIT testing** (4 skills), both installed with this pack (see `tools/kaccelerate/COPILOT.md`): `set-up-test-framework`, `design-tests`, `automate-tests`, `trace-coverage`.
 
-| Item | Where it lives | Rule |
+The KAccelerate skills save their files where `project-context.md` (in `tools/kaccelerate/<plugin>/references/`) says. A migration repo usually has **no KAccelerate master repo**, so it is its own record, and they use the folders below; when a folder for that kind already exists, they use it. If the team does run a master repo, the same files go to its `artifacts/` and `specs/` folders instead.
+
+| Item | Where it lives (no master repo) | Rule |
 |---|---|---|
-| Contracts | `specs/contracts/` (shared) | AsyncAPI from this pack goes there too. |
-| Rules, states, mappings, decision tables | `artifacts/rules/RUL-*`, `artifacts/states/STA-*`, `artifacts/data-mapping/MAP-*`, `artifacts/decision-tables/DT-*` | KAccelerate writes them in its own formats. This pack never writes these files. |
-| ADRs | `specs/adr/` | Written by `write-adr`. This pack only writes ADR inputs in `handoff.md`. |
-| Decisions | `docs/client-register/register.json` (`track-decisions`) | Use its `DEC-nnn` IDs in `rules.json` reasons and approvals. `migration/decisions.md` is only a fallback, with `Q-nnn` IDs; move items to the register when it appears. |
-| IDs | Allocated by the KAccelerate tooling (`ks-trace`) when present | Never invent RUL, STA, MAP, DT or ADR IDs. |
+| Contracts | `docs/api/` | AsyncAPI from this pack goes there too. JSON Schema and OpenAPI from `design-api-contract`. |
+| Rules, states, mappings, decision tables | `docs/rules/RUL-*`, `docs/states/STA-*`, `docs/data-mapping/MAP-*`, `docs/decision-tables/DT-*` | KAccelerate writes them in its own formats. This pack never writes these files. |
+| ADRs, architecture | `docs/architecture/adr/`, `docs/architecture/` | Written by `write-adr` and `design-solution`. This pack only writes ADR inputs in `handoff.md`. |
+| Decisions | `docs/client-register/` (`track-decisions`) | Use its `DEC-nnn` IDs in `rules.json` reasons and approvals. `migration/decisions.md` is only a fallback, with `Q-nnn` IDs; move items to the register when it appears. |
+| IDs | `ks-trace` when installed, else `python .ks/bin/ks-trace-lite next-id <PREFIX>` (installed with the pack) | Never invent RUL, STA, MAP, DT, DEC or ADR IDs. |
 | Test tags | Replay case `tags` and the JUnit names from `check` | Carry story and requirement tags (`@<STORY> @REQ-nnn`), so `trace-coverage` (KIT) can count replay tests. |
-| App repo vs master repo | When the setup splits repos, specs live in the master repo | Propose changes there; never write into a read-only copy (`.ks/master/`). |
+| With a master repo | Specs live in the master repo; `.ks/master/` is a read-only copy | Propose changes there; never write into `.ks/master/`. |

@@ -20,7 +20,7 @@ This skill hands them what only the BizTalk files can tell.
 
 | From | This skill produces | Where |
 |---|---|---|
-| Bindings | An AsyncAPI 3 draft: `node tools/bt2node/bin/bt2node.mjs asyncapi --inventory migration/inventory.json --app <app> --out specs/contracts/<app>.asyncapi.yaml`. Review the names, add payload references, keep the routing filters. | `specs/contracts/` |
+| Bindings | An AsyncAPI 3 draft: `node tools/bt2node/bin/bt2node.mjs asyncapi --inventory migration/inventory.json --app <app> --out docs/api/<app>.asyncapi.yaml`. Review the names, add payload references, keep the routing filters. | `docs/api/` (or the folder the repo already uses for contracts) |
 | Maps | The compiled XSLT and extension objects, from `Export-BtMapXslt.ps1` run on the runner. Per map: kind; scripting and custom functoid counts; each inline script and external-assembly call; time-sensitive calls; database lookups and cross-reference. Functoids with no links are unused: note them, and don't port them. | `migration/export/maps/`, summary in `facts.md` |
 | Orchestrations | The flow in plain words, citing shapes: decisions with conditions, maps used, called and started orchestrations, rule policies, correlation, transactions, error handling. Mark each fact **attested** (seen in captured cases) or **read from code only**. | `facts.md` |
 | Pipelines, custom C# | What each component does (inputs, outputs, side effects, configuration). Decompile with ILSpy where there's no source. | `facts.md` |

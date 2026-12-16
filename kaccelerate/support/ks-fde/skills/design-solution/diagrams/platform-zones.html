@@ -1,0 +1,272 @@
+<!doctype html>
+<!-- De-identified from a K-Square engagement: client, people, systems, prices and figures replaced. Copy its structure, depth and tone; never its content. -->
+<html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Government AI Platform Architecture</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&family=Inter:wght@400;500;600&display=swap">
+<style>
+:root {
+  color-scheme: light;
+  --bg: #F4F6FA; --paper: #FFFFFF; --ink: #0F172A; --muted: #55627A; --line: #C9D3E1; --hair: #E2E8F0;
+  --zone: #EBEFF5; --zone-line: #CBD5E1; --tab: #475569;
+  --navy: #1E3A8A; --blue: #2557D6; --blue-wash: #EAF0FD; --blue-line: #8FAEEB; --frame: #E9F0FC;
+  --teal: #0F766E; --teal-deep: #115E59; --teal-wash: #E6F4F1; --teal-line: #7FC1B6; --tframe: #E3F1EE;
+  --slate: #334155; --slate-deep: #1E293B; --slate-wash: #EEF1F5;
+  --citizen: #9A4A26; --citizen-wash: #FBF1EA; --citizen-line: #E7C3AE;
+  --font-display: "Manrope", "Segoe UI", system-ui, sans-serif; --font-body: "Inter", "Segoe UI", system-ui, sans-serif;
+}
+body { background: var(--bg); color: var(--ink); font-family: var(--font-body); }
+.page { padding-block: 14px 12px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 10px 24px; flex-wrap: wrap; max-width: 1600px; margin: 0 auto 10px; }
+h1 { font-family: var(--font-display); font-weight: 800; font-size: 1.25rem; letter-spacing: -0.01em; margin: 0; }
+h1 span { color: var(--muted); font-weight: 600; }
+.flow { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.flow div { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.flow i { font-style: normal; width: 18px; height: 18px; border-radius: 50%; background: var(--navy); color: #fff; display: grid; place-items: center;
+  font: 800 10px var(--font-display); flex: none; }
+.scroll { overflow-x: auto; }
+.fit { position: relative; margin: 0 auto; width: 1600px; height: 840px; }
+.canvas { position: absolute; left: 0; top: 0; width: 1600px; height: 840px; transform-origin: 0 0; }
+.abs { position: absolute; box-sizing: border-box; }
+
+/* zones */
+.zone { border: 1px solid var(--zone-line); border-radius: 14px; background: var(--zone); }
+.zone.plat-b { border: 1.5px solid var(--blue-line); background: var(--frame); }
+.zone.tenants { border: 1.5px dashed var(--teal); background: var(--tframe); }
+.ztab { position: absolute; top: -8px; left: 12px; background: var(--bg); border-radius: 4px; padding: 0 7px; font-size: 10px; font-weight: 800;
+  letter-spacing: .13em; text-transform: uppercase; color: var(--tab); white-space: nowrap; line-height: 16px; }
+.zone.plat-b .ztab { color: var(--navy); }
+.zone.tenants .ztab { color: var(--teal-deep); }
+
+/* cards */
+.node { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;
+  justify-content: center; box-shadow: 0 1px 2px rgba(15, 23, 42, .07), 0 2px 6px rgba(15, 23, 42, .04); }
+.node h4 { margin: 0; display: flex; align-items: center; gap: 8px; font-family: var(--font-display); font-size: 13px; font-weight: 800; }
+.node h4 svg { width: 24px; height: 24px; padding: 5px; box-sizing: border-box; border-radius: 7px; flex: none; color: var(--blue); background: var(--blue-wash); }
+.node h4 em { margin-left: auto; font-style: normal; font-family: var(--font-body); font-size: 10.5px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.node p { margin: 0; font-size: 11.5px; color: var(--muted); padding-left: 32px; }
+.node.svc { gap: 4px; }
+.node.citizen { background: var(--citizen-wash); border-color: var(--citizen-line); }
+.node.citizen h4 { color: var(--citizen); }
+.node.citizen h4 svg { color: var(--citizen); background: #F6E0D3; }
+.node.ext { border-style: dashed; border-color: #94A3B8; box-shadow: none; }
+.node.ext h4 svg { color: var(--slate); background: var(--slate-wash); }
+.node.row { padding: 4px 8px; }
+.node.row h4 svg { width: 22px; height: 22px; padding: 4px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chips span { font-size: 10.5px; font-weight: 600; color: var(--navy); background: var(--blue-wash); border: 1px solid #D3DFF8; border-radius: 5px; padding: 2px 7px; }
+
+/* headed boxes */
+.bar { display: flex; align-items: center; gap: 8px; padding: 7px 11px; background: linear-gradient(135deg, var(--blue), var(--navy)); color: #fff; }
+.bar svg { width: 16px; height: 16px; flex: none; }
+.bar b { font-family: var(--font-display); font-size: 13.5px; font-weight: 800; white-space: nowrap; }
+.bar em { margin-left: auto; font-style: normal; font-size: 9.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+  border: 1px solid rgba(255,255,255,.5); border-radius: 999px; padding: 1px 7px; }
+.gwbox, .trust, .aigw { background: var(--paper); border: 1px solid var(--blue-line); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .07), 0 2px 6px rgba(15, 23, 42, .04); }
+.trust { border-color: var(--navy); }
+.tcol { flex: 1; display: flex; flex-direction: column; justify-content: space-evenly; padding: 8px 10px; }
+.t { display: flex; align-items: center; gap: 7px; font-size: 11.5px; font-weight: 600; background: var(--paper); border: 1px solid var(--line); border-radius: 7px; padding: 8px 9px; }
+.t svg { width: 22px; height: 22px; padding: 4px; box-sizing: border-box; border-radius: 6px; background: var(--blue-wash); flex: none; color: var(--blue); }
+
+.khead { display: flex; align-items: center; gap: 12px; }
+.brand { display: flex; align-items: center; gap: 7px; font-family: var(--font-display); font-weight: 800; font-size: 18px; letter-spacing: .08em; color: var(--navy); }
+.brand svg { width: 20px; height: 20px; }
+.khead .tag { font-family: var(--font-display); font-weight: 600; font-size: 14px; color: var(--slate); }
+.engine { border-radius: 10px; padding: 12px 14px; text-align: center; color: #fff; background: linear-gradient(135deg, var(--blue), var(--navy));
+  display: flex; flex-direction: column; justify-content: center; gap: 9px; box-shadow: 0 2px 8px rgba(30, 58, 138, .18); }
+.engine h5 { margin: 0; font-family: var(--font-display); font-weight: 800; font-size: 16px; }
+.feats { display: flex; flex-wrap: wrap; gap: 5px; justify-content: center; }
+.feats span { font-size: 11px; color: #fff; background: rgba(255,255,255,.13); border: 1px solid rgba(255,255,255,.32); border-radius: 5px; padding: 2px 8px; }
+
+.side { background: var(--paper); border: 1px solid var(--line); border-left: 3px solid var(--slate); border-radius: 10px; padding: 8px 12px;
+  display: flex; flex-direction: column; justify-content: center; gap: 3px; box-shadow: 0 1px 2px rgba(15, 23, 42, .07); }
+.side h4 { margin: 0; font-family: var(--font-display); font-size: 13px; font-weight: 800; color: var(--slate-deep); }
+.side p { margin: 0; font-size: 11px; color: var(--muted); }
+.broker { border-radius: 10px; padding: 8px; color: #fff; text-align: center; background: linear-gradient(135deg, var(--slate), var(--slate-deep));
+  display: flex; flex-direction: column; justify-content: center; gap: 6px; }
+.broker h4 { margin: 0; font-family: var(--font-display); font-size: 14.5px; font-weight: 800; }
+.queues { display: flex; gap: 4px; justify-content: center; }
+.queues span { font-size: 10.5px; background: rgba(255,255,255,.13); border: 1px solid rgba(255,255,255,.3); border-radius: 5px; padding: 1px 7px; }
+
+.tcols { flex: 1; display: grid; grid-template-columns: 1fr 1fr 1.12fr 1fr .93fr; }
+.tc { padding: 7px 7px; display: flex; flex-direction: column; justify-content: center; gap: 4px; min-width: 0; }
+.tc + .tc { border-left: 1px solid var(--hair); }
+.tc h6 { margin: 0 0 1px; display: flex; align-items: center; gap: 7px; font-family: var(--font-display); font-size: 12.5px; font-weight: 800; color: var(--navy); }
+.tc h6 svg { width: 22px; height: 22px; padding: 4px; box-sizing: border-box; border-radius: 6px; background: var(--blue-wash); color: var(--blue); }
+.tc span { font-size: 11px; color: var(--ink); padding-left: 26px; white-space: nowrap; }
+
+.gsplit { flex: 1; display: grid; grid-template-columns: 1.2fr 1fr; }
+.gsub { padding: 6px 11px; display: flex; flex-direction: column; justify-content: center; gap: 5px; }
+.gsub + .gsub { border-left: 1px solid var(--hair); }
+.gsub h6 { margin: 0; font-family: var(--font-display); font-size: 11.5px; font-weight: 800; color: var(--navy); }
+.models { border-color: var(--blue-line); gap: 8px; }
+
+.router { border-radius: 9px; background: linear-gradient(180deg, var(--teal), var(--teal-deep)); color: #fff; display: grid; place-items: center; }
+.router span { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 11px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; }
+
+.cpbar { background: var(--paper); border: 1px solid var(--line); border-left: 4px solid var(--slate); border-radius: 10px; padding: 6px 14px;
+  display: flex; align-items: center; gap: 14px; box-shadow: 0 1px 2px rgba(15, 23, 42, .07); }
+.cpt { font-family: var(--font-display); font-size: 13px; font-weight: 800; color: var(--slate-deep); white-space: nowrap; }
+.cpc { display: flex; flex-wrap: wrap; gap: 5px; }
+.cpc span { font-size: 10.5px; font-weight: 700; color: var(--slate-deep); background: var(--slate-wash); border: 1px solid var(--hair); border-radius: 5px; padding: 3px 7px; }
+
+/* tenant planes */
+.tleg { display: flex; justify-content: space-between; align-items: center; }
+.tleg span { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 700; color: var(--teal-deep); }
+.tleg i { width: 20px; height: 20px; border-radius: 5px; background: var(--paper); border: 1px solid var(--teal-line); display: grid; place-items: center; }
+.tleg svg { width: 12px; height: 12px; }
+.tb { background: var(--paper); border: 1px solid var(--teal-line); border-radius: 10px; padding: 7px 10px; display: flex; flex-direction: column; gap: 4px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .07), 0 2px 6px rgba(15, 23, 42, .04); }
+.tb-h { display: flex; align-items: center; gap: 6px; }
+.tb-h svg { width: 13px; height: 13px; color: var(--teal); }
+.tb-h b { font-family: var(--font-display); font-size: 13.5px; font-weight: 800; color: var(--teal-deep); }
+.tb-s { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); }
+.st { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; }
+.st i { width: 30px; height: 30px; border-radius: 8px; background: var(--teal-wash); border: 1px solid var(--teal-line); display: grid; place-items: center; }
+.st svg { width: 15px; height: 15px; color: var(--teal-deep); }
+.st span { font-size: 10.5px; font-weight: 600; color: var(--slate); }
+.tb.stack { box-shadow: 4px -4px 0 -1px var(--paper), 4px -4px 0 0 var(--teal-line), 8px -8px 0 -1px var(--paper), 8px -8px 0 0 var(--teal-line); }
+.ps { border-left: 4px solid var(--slate); }
+.ps h4 svg { color: var(--slate); background: var(--slate-wash); }
+
+/* bands */
+.tokens { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; align-content: center; }
+.tokens span { font-size: 10.5px; font-weight: 600; border: 1px solid var(--line); background: var(--paper); border-radius: 5px; padding: 3px 8px; color: var(--slate); }
+.card { background: var(--paper); border: 1px solid var(--line); border-left: 3px solid var(--blue); border-radius: 8px; padding: 6px 11px;
+  display: flex; flex-direction: column; justify-content: center; gap: 3px; box-shadow: 0 1px 2px rgba(15, 23, 42, .06); }
+.card b { font-family: var(--font-display); font-size: 12px; font-weight: 800; }
+.card span { font-size: 11px; color: var(--muted); }
+.nfrs { display: flex; flex-wrap: wrap; gap: 6px; align-content: center; }
+.nfrs span { font-size: 11px; font-weight: 800; font-family: var(--font-display); background: var(--paper); border: 1px solid var(--line); border-left: 3px solid var(--blue);
+  border-radius: 6px; padding: 5px 10px; }
+
+/* open-source engines under each control */
+.tools { display: flex; flex-wrap: nowrap; gap: 3px; margin-top: 2px; padding-top: 5px; border-top: 1px dashed var(--hair); }
+.tools b { font-size: 9px; font-weight: 700; color: var(--slate-deep); background: var(--slate-wash); border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; white-space: nowrap; }
+.tools b.k { color: var(--navy); background: var(--blue-wash); border-color: #D3DFF8; }
+
+/* perimeter */
+.waf { border-radius: 8px; background: linear-gradient(180deg, var(--slate), var(--slate-deep)); color: #fff; display: grid; place-items: center; }
+.waf span { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 10px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; white-space: nowrap; }
+.egress { z-index: 6; display: grid; place-items: center; background: var(--paper); border: 1px solid var(--slate); border-radius: 999px; }
+.egress span { font-size: 9.5px; font-weight: 700; color: var(--slate-deep); white-space: nowrap; }
+.nfrs.sec span { border-left-color: var(--slate); }
+.nfrs span em { font-style: normal; font-family: var(--font-body); font-size: 9.5px; font-weight: 700; color: var(--muted); background: var(--slate-wash); border-radius: 4px; padding: 0 4px; margin-left: 4px; }
+
+/* legacy system: migration source only */
+.node.retire { background: repeating-linear-gradient(135deg, #F3F4F6 0 6px, #ECEEF2 6px 12px); border-color: #A8B1BF; }
+.node.retire h4 { color: #6B7280; }
+.node.retire h4 svg { color: #6B7280; background: #E5E7EB; }
+.node h4 em.ret { font-size: 9.5px; font-weight: 700; color: #B42318; background: #FDECEA; border: 1px solid #F3B8B2; border-radius: 999px; padding: 1px 7px; }
+.cut circle { fill: #fff; stroke: #B42318; stroke-width: 1.5; }
+.cut path { stroke: #B42318; stroke-width: 1.8; stroke-linecap: round; }
+
+/* wires */
+.wires { left: 0; top: 0; pointer-events: none; overflow: visible; z-index: 5; }
+.wire { fill: none; stroke: #334155; stroke-width: 1.5; }
+.wire.dash { stroke-dasharray: 5 4; }
+.wl { font: 600 10px var(--font-body); fill: var(--muted); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
+.badge circle { fill: var(--navy); stroke: #fff; stroke-width: 2; }
+.badge text { font: 800 10px var(--font-display); fill: #fff; }
+</style>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-staff" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4.5 20c.8-3.8 3.9-6 7.5-6s6.7 2.2 7.5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-admin" viewBox="0 0 24 24"><path d="M12 3l7 3v5.5c0 4.3-3 7.7-7 9.5-4-1.8-7-5.2-7-9.5V6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M9 12l2 2 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-citizen" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="16.5" cy="9.5" r="2.4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3.5 19.5c.6-3.2 2.9-5 5.5-5s4.9 1.8 5.5 5M14.5 14.6c2.6-.4 5 1.1 5.8 4.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="g-door" viewBox="0 0 24 24"><path d="M4 20V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v15M2 20h20M10 12h7M14 9l3 3-3 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="g-spark" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z" fill="currentColor"/></symbol>
+  <symbol id="g-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M11 12l8-8M16 7l3 3M14 9l2 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="g-org" viewBox="0 0 24 24"><path d="M4 21V8l8-5 8 5v13M9 21v-6h6v6M8 11h.01M12 11h.01M16 11h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="g-route" viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="18" cy="6" r="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.5 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="g-gauge" viewBox="0 0 24 24"><path d="M4 17a8 8 0 1 1 16 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 17l4-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="g-card" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="12" r="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M14 10h4M14 14h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="g-log" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="g-check" viewBox="0 0 24 24"><path d="M3 12l4 4 7-8M11 16l1 1 9-10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="g-swap" viewBox="0 0 24 24"><path d="M4 8h14l-3-3M20 16H6l3 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="g-coin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M14.5 9.5c-.5-1-1.5-1.5-2.5-1.5-1.4 0-2.5.8-2.5 2s1.1 1.6 2.5 2 2.5.8 2.5 2-1.1 2-2.5 2c-1 0-2-.5-2.5-1.5M12 6.5V8M12 16v1.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="g-tools" viewBox="0 0 24 24"><path d="M14.5 6.5a4 4 0 0 0-5 5L4 17v3h3l5.5-5.5a4 4 0 0 0 5-5l-2.5 2.5-2.5-.5-.5-2.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="g-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="g-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v5.5c0 4.3-3 7.7-7 9.5-4-1.8-7-5.2-7-9.5V6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="d-bucket" viewBox="0 0 24 24"><ellipse cx="12" cy="6.5" rx="8" ry="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4 6.5l1.7 12.1c.2 1.4 2.9 2.4 6.3 2.4s6.1-1 6.3-2.4L20 6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="d-kb" viewBox="0 0 24 24"><path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v15H7.5A2.5 2.5 0 0 0 5 20.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M5 20.5A2.5 2.5 0 0 1 7.5 18H19v3H7.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 7l1 2.4 2.4 1-2.4 1L12 14l-1-2.6-2.4-1 2.4-1z" fill="currentColor"/></symbol>
+  <symbol id="d-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4.5 5.5v13c0 1.5 3.4 2.7 7.5 2.7s7.5-1.2 7.5-2.7v-13M4.5 12c0 1.5 3.4 2.7 7.5 2.7s7.5-1.2 7.5-2.7" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 54 12"><line x1="0" y1="6" x2="46" y2="6" stroke="currentColor" stroke-width="1.6"/><path d="M54 6 L45 1.5 L45 10.5 Z" fill="currentColor"/></symbol>
+</svg>
+<div class="page">
+  <div class="head"><h1>DocIntel for the Government <span>· Architecture</span></h1><div class="flow" aria-label="Request flow"><div><i>1</i>Sign in</div><div><i>2</i>Agency context</div><div><i>3</i>Work queued</div><div><i>4</i>Guardrails</div><div><i>5</i>Models via LiteLLM</div><div><i>6</i>Agency's own data</div></div></div>
+  <div class="scroll" role="region" aria-label="Architecture diagram" tabindex="0"><div class="fit"><div class="canvas">
+    <div class="abs zone " style="left:16px;top:16px;width:190px;height:340px"><span class="ztab">Users &amp; identity</span></div>
+    <div class="abs zone " style="left:222px;top:16px;width:210px;height:340px"><span class="ztab">Edge &amp; perimeter</span></div>
+    <div class="abs zone " style="left:16px;top:376px;width:416px;height:220px"><span class="ztab">Shared services</span></div>
+    <div class="abs zone plat-b" style="left:448px;top:16px;width:792px;height:580px"><span class="ztab">DocIntel platform · government data centre</span></div>
+    <div class="abs zone tenants" style="left:1264px;top:16px;width:320px;height:580px"><span class="ztab">Tenant data planes</span></div>
+    <div class="abs zone " style="left:16px;top:642px;width:416px;height:56px"><span class="ztab">Open standards</span></div>
+    <div class="abs zone " style="left:448px;top:642px;width:792px;height:56px"><span class="ztab">External systems</span></div>
+    <div class="abs zone " style="left:1264px;top:642px;width:320px;height:56px"><span class="ztab">Deployment</span></div>
+    <div class="abs zone " style="left:16px;top:714px;width:416px;height:112px"><span class="ztab">Security</span></div>
+    <div class="abs zone " style="left:448px;top:714px;width:792px;height:112px"><span class="ztab">Governance &amp; compliance</span></div>
+    <div class="abs zone " style="left:1264px;top:714px;width:320px;height:112px"><span class="ztab">Non-functional</span></div>
+    <div class="abs node" style="left:28px;top:38px;width:166px;height:88px"><h4><svg><use href="#i-staff"/></svg>Agency users</h4><div class="chips"><span>SSA</span><span>UTIL</span><span>PSV</span><span>DEV</span><span>+6 more</span></div></div>
+    <div class="abs node citizen" style="left:28px;top:138px;width:166px;height:50px"><h4><svg><use href="#i-citizen"/></svg>Citizens<em>Portal</em></h4></div>
+    <div class="abs node" style="left:28px;top:200px;width:166px;height:50px"><h4><svg><use href="#g-tools"/></svg>Capture<em>Scanners</em></h4></div>
+    <div class="abs node ext" style="left:28px;top:292px;width:166px;height:50px"><h4><svg><use href="#g-key"/></svg>Keycloak<em>SSO</em></h4></div>
+    <div class="abs waf" style="left:234px;top:38px;width:24px;height:304px"><span>WAF · DDoS · TLS</span></div>
+    <div class="abs gwbox" style="left:264px;top:38px;width:156px;height:304px"><div class="bar"><b>API gateway</b><em>Apigee</em></div><div class="tcol"><div class="t"><svg><use href="#g-key"/></svg>SSO</div><div class="t"><svg><use href="#g-org"/></svg>Tenant context</div><div class="t"><svg><use href="#g-gauge"/></svg>Rate limits</div><div class="t"><svg><use href="#g-card"/></svg>API keys</div><div class="t"><svg><use href="#g-log"/></svg>Request logs</div></div></div>
+    <div class="abs node svc" style="left:28px;top:400px;width:190px;height:84px"><h4><svg><use href="#g-lock"/></svg>Secrets vault</h4><p>Agency &amp; provider keys</p></div>
+    <div class="abs node svc" style="left:230px;top:400px;width:190px;height:84px"><h4><svg><use href="#g-gauge"/></svg>Observability</h4><p>Telemetry → SIEM / SOC</p></div>
+    <div class="abs node svc" style="left:28px;top:498px;width:190px;height:84px"><h4><svg><use href="#g-swap"/></svg>Backup &amp; DR</h4><p>Per agency · DR site</p></div>
+    <div class="abs node svc" style="left:230px;top:498px;width:190px;height:84px"><h4><svg><use href="#g-tools"/></svg>Release pipeline</h4><p>Signed images · SBOM</p></div>
+    <div class="abs khead" style="left:464px;top:36px;width:706px;height:26px"><div class="brand"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2" fill="currentColor"/><rect x="13" y="3" width="8" height="8" rx="2" fill="currentColor" opacity=".55"/><rect x="3" y="13" width="8" height="8" rx="2" fill="currentColor" opacity=".55"/><rect x="13" y="13" width="8" height="8" rx="2" fill="currentColor" opacity=".3"/></svg>DocIntel</div><span class="tag">Smart Document Management &amp; Intelligence</span></div>
+    <div class="abs engine" style="left:464px;top:74px;width:346px;height:104px"><h5>Document management</h5><div class="feats"><span>Capture</span><span>Metadata</span><span>Filing</span><span>Versions</span><span>Search</span><span>Retention</span></div></div>
+    <div class="abs engine" style="left:824px;top:74px;width:346px;height:104px"><h5>Document intelligence</h5><div class="feats"><span>Transient</span><span>Classify</span><span>Extract</span><span>Review</span><span>Knowledge graph</span><span>Agents</span><span>BI</span></div></div>
+    <div class="abs side" style="left:464px;top:192px;width:200px;height:64px"><h4>Producers</h4><p>API · connectors · jobs</p></div>
+    <div class="abs broker" style="left:704px;top:192px;width:226px;height:64px"><h4>RabbitMQ</h4><div class="queues"><span>documents</span><span>events</span><span>deletions</span></div></div>
+    <div class="abs side" style="left:970px;top:192px;width:200px;height:64px"><h4>Consumers</h4><p>Workers · indexing · erasure</p></div>
+    <div class="abs trust" style="left:464px;top:270px;width:706px;height:146px"><div class="bar"><svg><use href="#g-shield"/></svg><b>AI trust layer</b><em>DocIntel + open source</em></div><div class="tcols"><div class="tc"><h6><svg><use href="#g-door"/></svg>Prompt</h6><span>PII redaction</span><span>Injection defence</span><div class="tools"><b>Presidio</b><b>LLM Guard</b></div></div><div class="tc"><h6><svg><use href="#g-org"/></svg>Retrieval</h6><span>Tenant isolation</span><span>ABAC · clearance</span><div class="tools"><b class="k">DocIntel</b></div></div><div class="tc"><h6><svg><use href="#g-check"/></svg>Response</h6><span>Grounding check</span><span>DLP inspection</span><div class="tools"><b>Presidio</b><b>Llama Guard</b></div></div><div class="tc"><h6><svg><use href="#i-staff"/></svg>Agent</h6><span>Human-in-the-loop</span><span>Least privilege</span><div class="tools"><b>NeMo Guardrails</b></div></div><div class="tc"><h6><svg><use href="#g-log"/></svg>Governance</h6><span>Data residency</span><span>Immutable audit</span><div class="tools"><b class="k">DocIntel</b></div></div></div></div>
+    <div class="abs aigw" style="left:464px;top:428px;width:500px;height:96px"><div class="bar"><svg><use href="#g-spark"/></svg><b>AI gateway</b><em>LiteLLM</em></div><div class="gsplit"><div class="gsub"><h6>Models</h6><div class="chips"><span>Routing</span><span>Failover</span><span>Tenant keys</span></div></div><div class="gsub"><h6>Tools · MCP</h6><div class="chips"><span>Caller&#39;s token</span><span>Tenant scope</span></div></div></div></div>
+    <div class="abs node models" style="left:978px;top:428px;width:192px;height:96px"><h4><svg><use href="#g-spark"/></svg>On-prem models</h4><div class="chips"><span>vLLM</span><span>Qwen3 embeddings</span><span>Fallback LLM</span></div></div>
+    <div class="abs router" style="left:1184px;top:74px;width:40px;height:450px"><span>Tenant-routed access</span></div>
+    <div class="abs cpbar" style="left:464px;top:536px;width:760px;height:50px"><b class="cpt">Control plane</b><div class="cpc"><span>Onboarding</span><span>Configuration</span><span>Policies</span><span>Model registry</span><span>Evals &amp; drift</span><span>Provider keys</span><span>Budgets</span></div></div>
+    <div class="abs tleg" style="left:1278px;top:34px;width:292px;height:22px"><span><i><svg><use href="#d-bucket"/></svg></i>RustFS</span><span><i><svg><use href="#d-kb"/></svg></i>Vectors</span><span><i><svg><use href="#d-db"/></svg></i>PostgreSQL</span><span><i><svg><use href="#g-key"/></svg></i>Vault</span></div>
+    <div class="abs tb" style="left:1278px;top:64px;width:292px;height:84px"><div class="tb-h"><svg><use href="#g-lock"/></svg><b>SSA</b></div><div class="tb-s"><div class="st"><i><svg><use href="#d-bucket"/></svg></i><span>Documents</span></div><div class="st"><i><svg><use href="#d-kb"/></svg></i><span>Knowledge</span></div><div class="st"><i><svg><use href="#d-db"/></svg></i><span>Records</span></div><div class="st"><i><svg><use href="#g-key"/></svg></i><span>Encryption</span></div></div></div>
+    <div class="abs tb" style="left:1278px;top:156px;width:292px;height:84px"><div class="tb-h"><svg><use href="#g-lock"/></svg><b>UTIL</b></div><div class="tb-s"><div class="st"><i><svg><use href="#d-bucket"/></svg></i><span>Documents</span></div><div class="st"><i><svg><use href="#d-kb"/></svg></i><span>Knowledge</span></div><div class="st"><i><svg><use href="#d-db"/></svg></i><span>Records</span></div><div class="st"><i><svg><use href="#g-key"/></svg></i><span>Encryption</span></div></div></div>
+    <div class="abs tb" style="left:1278px;top:248px;width:292px;height:84px"><div class="tb-h"><svg><use href="#g-lock"/></svg><b>PSV</b></div><div class="tb-s"><div class="st"><i><svg><use href="#d-bucket"/></svg></i><span>Documents</span></div><div class="st"><i><svg><use href="#d-kb"/></svg></i><span>Knowledge</span></div><div class="st"><i><svg><use href="#d-db"/></svg></i><span>Records</span></div><div class="st"><i><svg><use href="#g-key"/></svg></i><span>Encryption</span></div></div></div>
+    <div class="abs tb" style="left:1278px;top:340px;width:292px;height:84px"><div class="tb-h"><svg><use href="#g-lock"/></svg><b>DEV</b></div><div class="tb-s"><div class="st"><i><svg><use href="#d-bucket"/></svg></i><span>Documents</span></div><div class="st"><i><svg><use href="#d-kb"/></svg></i><span>Knowledge</span></div><div class="st"><i><svg><use href="#d-db"/></svg></i><span>Records</span></div><div class="st"><i><svg><use href="#g-key"/></svg></i><span>Encryption</span></div></div></div>
+    <div class="abs tb stack" style="left:1278px;top:432px;width:292px;height:84px"><div class="tb-h"><svg><use href="#g-lock"/></svg><b>More agencies</b></div><div class="tb-s"><div class="st"><i><svg><use href="#d-bucket"/></svg></i><span>Documents</span></div><div class="st"><i><svg><use href="#d-kb"/></svg></i><span>Knowledge</span></div><div class="st"><i><svg><use href="#d-db"/></svg></i><span>Records</span></div><div class="st"><i><svg><use href="#g-key"/></svg></i><span>Encryption</span></div></div></div>
+    <div class="abs node ps" style="left:1278px;top:536px;width:292px;height:50px"><h4><svg><use href="#d-db"/></svg>Platform store<em>shared · no tenant data</em></h4></div>
+    <div class="abs tokens" style="left:28px;top:656px;width:392px;height:32px"><span>OIDC</span><span>OpenAPI</span><span>S3</span><span>AMQP</span><span>MCP</span><span>OpenTelemetry</span></div>
+    <div class="abs node ext row" style="left:464px;top:656px;width:220px;height:32px"><h4><svg><use href="#i-citizen"/></svg>Citizen registry</h4></div>
+    <div class="abs node ext row retire" style="left:698px;top:656px;width:272px;height:32px"><h4><svg><use href="#g-swap"/></svg>Legacy EDMS<em class="ret">Retired after migration</em></h4></div>
+    <div class="abs node ext row" style="left:984px;top:656px;width:240px;height:32px"><h4><svg><use href="#g-spark"/></svg>AI providers<em>Anthropic · OpenAI</em></h4></div>
+    <div class="abs egress" style="left:1029px;top:609px;width:150px;height:19px"><span>Egress proxy · PII masked</span></div>
+    <div class="abs tokens" style="left:1278px;top:656px;width:292px;height:32px"><span>Kubernetes on Nutanix</span><span>Helm</span><span>Dev · Test · Prod</span></div>
+    <div class="abs nfrs sec" style="left:28px;top:734px;width:392px;height:80px"><span>SSO · MFA</span><span>Tenant isolation</span><span>mTLS · zero trust</span><span>Network segmentation</span><span>Privileged access</span><span>Encryption at rest &amp; in transit</span></div>
+    <div class="abs card" style="left:464px;top:734px;width:181px;height:80px"><b>Audit &amp; lineage</b><span>Every action and AI call</span></div>
+    <div class="abs card" style="left:657px;top:734px;width:181px;height:80px"><b>Retention &amp; disposal</b><span>Per agency · legal holds</span></div>
+    <div class="abs card" style="left:850px;top:734px;width:181px;height:80px"><b>Quality &amp; review</b><span>Confidence · human review</span></div>
+    <div class="abs card" style="left:1043px;top:734px;width:181px;height:80px"><b>Compliance</b><span>Data protection · ISO 27001</span></div>
+    <div class="abs nfrs" style="left:1278px;top:734px;width:292px;height:80px"><span>Availability <em>TBC</em></span><span>RPO · RTO <em>TBC</em></span><span>Scalability</span><span>Data residency</span><span>Erasure</span></div>
+    <svg class="abs wires" width="1600" height="840" viewBox="0 0 1600 840" aria-hidden="true"><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#334155"/></marker></defs><path class="wire" d="M194 82 H232" marker-end="url(#ah)"/><path class="wire" d="M194 163 H232" marker-end="url(#ah)"/><path class="wire" d="M194 225 H232" marker-end="url(#ah)"/><path class="wire dash" d="M194 317 H232" marker-end="url(#ah)"/><path class="wire" d="M420 126 H462" marker-end="url(#ah)"/><path class="wire" d="M664 224 H702" marker-end="url(#ah)"/><path class="wire" d="M930 224 H968" marker-end="url(#ah)"/><path class="wire" d="M1070 256 V268" marker-end="url(#ah)"/><path class="wire" d="M700 416 V426" marker-end="url(#ah)"/><path class="wire" d="M964 476 H976" marker-end="url(#ah)"/><path class="wire" d="M1170 126 H1182" marker-end="url(#ah)"/><path class="wire" d="M1170 224 H1182" marker-end="url(#ah)"/><path class="wire" d="M1224 106 H1276" marker-end="url(#ah)"/><path class="wire" d="M1224 198 H1276" marker-end="url(#ah)"/><path class="wire" d="M1224 290 H1276" marker-end="url(#ah)"/><path class="wire" d="M1224 382 H1276" marker-end="url(#ah)"/><path class="wire" d="M1224 474 H1276" marker-end="url(#ah)"/><path class="wire dash" d="M1224 561 H1276" marker-end="url(#ah)"/><path class="wire" d="M660 656 V598" marker-end="url(#ah)"/><path class="wire dash" d="M844 656 V598" marker-end="url(#ah)"/><path class="wire" d="M1104 598 V654" marker-end="url(#ah)"/><text class="wl" x="213" y="309" text-anchor="middle">OIDC</text><text class="wl" x="856" y="618" text-anchor="start">one-time migration</text><g class="badge"><circle cx="213" cy="82" r="9"/><text x="213" y="85.6" text-anchor="middle">1</text></g><g class="badge"><circle cx="441" cy="126" r="9"/><text x="441" y="129.6" text-anchor="middle">2</text></g><g class="badge"><circle cx="683" cy="224" r="9"/><text x="683" y="227.6" text-anchor="middle">3</text></g><g class="badge"><circle cx="1092" cy="262" r="9"/><text x="1092" y="265.6" text-anchor="middle">4</text></g><g class="badge"><circle cx="722" cy="421" r="9"/><text x="722" y="424.6" text-anchor="middle">5</text></g><g class="badge"><circle cx="1250" cy="106" r="9"/><text x="1250" y="109.6" text-anchor="middle">6</text></g><g class="cut"><circle cx="844" cy="621" r="7"/><path d="M840.5 617.5l7 7M847.5 617.5l-7 7"/></g></svg>
+  </div></div></div>
+</div>
+<script>
+(function () {
+  var fit = document.querySelector('.fit'), canvas = document.querySelector('.canvas');
+  function size() {
+    var w = fit.parentElement.clientWidth;
+    var top = fit.getBoundingClientRect().top + window.scrollY;
+    var h = window.innerHeight - top - 12;
+    var s = Math.min(w / 1600, h / 840, 1.35);
+    s = Math.max(s, 0.62);
+    canvas.style.transform = 'scale(' + s + ')';
+    fit.style.width = (1600 * s) + 'px';
+    fit.style.height = (840 * s) + 'px';
+  }
+  window.addEventListener('resize', size);
+  size();
+})();
+</script>
+
+</body></html>

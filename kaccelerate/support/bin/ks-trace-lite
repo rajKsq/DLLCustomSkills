@@ -1,0 +1,1139 @@
+#!/usr/bin/env python3
+"""ks_trace_lite: the ks-trace commands a skill can't do without, where the ks-trace CLI (pe-common) isn't
+installed: Claude Cowork in the cloud (files read from GitHub with the connector and written to a scratch
+folder at their repo paths) and Claude Code on the web.
+
+    ks_trace_lite.py [--root DIR] next-id REQ             # the next ID (REQ-017): one past the team's copy and this folder
+    ks_trace_lite.py [--root DIR] version FILE|ID         # an artifact's 12-character version, for derived_from
+    ks_trace_lite.py [--root DIR] rebaseline ID [--reason R] [--json]  # point ID's derived_from at current versions;
+                                                          # status current; with a reason, a line in the rebaseline log
+    ks_trace_lite.py [--root DIR] companions [--json]     # companions (.xlsx, .docx, index.html, .json) out of step
+    ks_trace_lite.py [--root DIR] stale [--json] [--ci] [--strict]  # stale links, with owners (--ci: GitHub warnings
+                                                          # and a job summary; --strict: exit 1 when any)
+    ks_trace_lite.py [--root DIR] impact FILE|ID [--json] # everything built on it, transitively
+
+--root is the master repo (or the scratch folder holding its files); default: the nearest folder above the
+current one with a `.ks` folder, else the current folder. In an app repo (an existing product's own repo is its
+record) docs/ is read as well. `.ks/drift.json` (optional) adds folders, fixed IDs, generated artifacts and the
+log's place: see the drift section below.
+
+Same algorithms as pe_common.ids.next_id, pe_common.version, pe_common.impact.rebaseline (and its log) and the
+companion check of pe_common.validate (00-conventions §3),
+kept in step by plugins/ks-core/tests/test_trace_lite.py. Standard library only; PyYAML is used when present
+(contract operations need it, and the rebaselined front-matter is then byte-identical to ks-trace's). Without it,
+a rebaseline changes only the link versions and the status line, leaving the rest of the front-matter as written.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import datetime as dt
+import hashlib
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+from typing import Any
+
+try:  # optional: contract operations and ks-trace's exact front-matter layout
+    import yaml
+except ImportError:  # pragma: no cover - exercised by forcing None in the tests
+    yaml = None  # type: ignore[assignment]
+
+PREFIXES = {
+    "SRC", "REQ", "PER", "JRN", "PRC", "ARCH", "ADR", "UX", "ASM", "MAP", "MIG", "RUL", "DT", "RPT", "STA",
+    "CAP", "PRM", "PRT", "UG", "TECH",
+}  # fmt: skip
+TEXT = {".md", ".html", ".yaml", ".yml", ".json", ".txt"}
+SKIP = {".git", ".ks", ".claude", "node_modules", ".venv"}  # .claude: vendored skills' example IDs
+SCAN_DIRS = ("docs/raw", "artifacts", "specs")
+TEXT_SUFFIXES = {".md", ".html", ".htm"}
+TEXT_COPY_SUFFIX = ".txt.md"
+OPENAPI_SUFFIXES = {".yaml", ".yml", ".json"}
+TRACE_KEYS = {"x-trace", "x-derived-from", "x-owner"}
+HTTP_METHODS = {"get", "put", "post", "delete", "patch", "options", "head", "trace"}
+_MD = re.compile(r"\A---\r?\n(?P<meta>.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.S)
+_HTML = re.compile(r"\A\s*<!--\s*\r?\n---\r?\n(?P<meta>.*?)\r?\n---\s*\r?\n-->[ \t]*(?:\r?\n|\Z)", re.S)
+_ASM_HEADING = re.compile(r"^## (ASM-\d{3,})\b[^\n]*$", re.M)
+_ID_LINE = re.compile(r"^id:[ \t]*(?P<v>.+?)[ \t]*$", re.M)
+
+
+class LiteError(Exception):
+    pass
+
+
+# ---- versions (pe_common.version) ---------------------------------------------------------------------------
+
+
+def normalise(body: str) -> str:
+    lines = body.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return "\n".join(line.rstrip() for line in lines).strip("\n")
+
+
+def text_version(body: str) -> str:
+    return hashlib.sha256(normalise(body).encode("utf-8")).hexdigest()[:12]
+
+
+def bytes_version(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()[:12]
+
+
+def object_version(obj: Any) -> str:
+    canonical = json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
+
+
+def split(text: str, suffix: str) -> tuple[str | None, str]:
+    """(the front-matter's raw YAML or None, body), as pe_common.frontmatter.split."""
+    m = (_HTML if suffix.lower() in {".html", ".htm"} else _MD).match(text)
+    return (m.group("meta"), text[m.end() :]) if m else (None, text)
+
+
+def _scalar(raw: str) -> str:
+    raw = raw.strip()
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "'\"":
+        return raw[1:-1]
+    return raw.split(" #", 1)[0].strip()
+
+
+def meta_id(raw: str) -> str:
+    """The front-matter's top-level `id`, read without a YAML parser when there is none."""
+    if yaml is not None:
+        meta = yaml.safe_load(raw) or {}
+        return str(meta.get("id", "")) if isinstance(meta, dict) else ""
+    return top_key(raw, "id")
+
+
+def top_key(raw: str, key: str) -> str:
+    """A top-level scalar of front-matter YAML (`id`, `owner`, `type`), read without a YAML parser."""
+    flow = raw.strip()
+    if flow.startswith("{") and flow.endswith("}"):  # the whole front-matter on one line: {id: X, type: …}
+        m = re.search(rf"[{{,]\s*{re.escape(key)}:\s*([^,}}]+)", flow)
+        return _scalar(m.group(1)) if m else ""
+    m = (_ID_LINE if key == "id" else re.compile(rf"^{re.escape(key)}:[ \t]*(?P<v>.+?)[ \t]*$", re.M)).search(raw)
+    return _scalar(m.group("v")) if m else ""
+
+
+# ---- IDs (pe_common.ids) -------------------------------------------------------------------------------------
+
+
+def used(root: Path, prefix: str) -> int:
+    pattern = re.compile(rf"\b{re.escape(prefix)}-(\d{{3,}})\b")
+    highest = 0
+    for path in root.rglob("*"):
+        if not path.is_file() or SKIP & set(path.relative_to(root).parts) or path.suffix.lower() not in TEXT:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        for num in pattern.findall(text):
+            highest = max(highest, int(num))
+        m = pattern.search(path.name)
+        if m:
+            highest = max(highest, int(m.group(1)))
+    return highest
+
+
+def next_id(root: Path, prefix: str) -> str:
+    if prefix not in PREFIXES:
+        raise LiteError(f"{prefix} isn't a numbered prefix; use one of {sorted(PREFIXES)}")
+    return f"{prefix}-{allocate(root, prefix, used(root, prefix)):03d}"
+
+
+# ---- the ledger never outranks the team's copy ------------------------------------------------------------
+# .ks/id-ledger.json is this computer's own (a save never carries it), so it can't be what decides a number:
+# a number it gave out for a draft that was never saved would make this computer skip ahead of everyone else.
+# The next number is one past the highest the team's copy has (the default branch as last fetched, and what it
+# ever had, kept as `team`) or the files in this folder have. The ledger only holds a number just given out
+# and not yet written to a file (`reserved`), for RESERVE_HOURS: two IDs asked for in a row still differ.
+LEDGER_VERSION = 2
+RESERVE_HOURS = 12
+_TEXT_SUFFIXES = (".md", ".html", ".yaml", ".yml", ".json", ".txt")
+_SKIP_DIRS = {".git", ".ks", ".claude", "node_modules", ".venv"}
+
+
+def _git_out(root: Path, *args: str) -> str | None:
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(root), "-c", "core.quotePath=false", *args], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=30, stdin=subprocess.DEVNULL,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        )  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return proc.stdout if proc.returncode in (0, 1) else None  # git grep: 1 is "no match"
+
+
+def team_ref(root: Path) -> str | None:
+    """The team's copy as this folder last fetched it (origin's default branch), when the folder is a repo."""
+    top = (_git_out(root, "rev-parse", "--show-toplevel") or "").strip()
+    try:
+        if not top or Path(top).resolve() != root.resolve():
+            return None  # not a repo, or a scratch folder inside someone else's
+    except OSError:
+        return None
+    head = (_git_out(root, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD") or "").strip()
+    for ref in (head, "origin/main", "origin/master"):
+        if ref and (_git_out(root, "rev-parse", "--verify", "--quiet", f"refs/remotes/{ref}") or "").strip():
+            return f"refs/remotes/{ref}"
+    return None
+
+
+def team_used(root: Path, prefix: str) -> int:
+    """Highest number the team's copy uses for a prefix (0 when there's no team copy to ask)."""
+    ref = team_ref(root)
+    if ref is None:
+        return 0
+    pattern = re.compile(rf"\b{re.escape(prefix)}-(\d{{3,}})\b")
+
+    def counts(path: str) -> bool:
+        parts = path.split("/")
+        return not (_SKIP_DIRS & set(parts)) and path.lower().endswith(_TEXT_SUFFIXES)
+
+    highest = 0
+    found = _git_out(root, "grep", "-I", "-z", "-E", "-e", f"{prefix}-[0-9]{{3}}", ref, "--") or ""
+    for line in found.splitlines():
+        name, sep, text = line.partition("\0")
+        if sep and counts(name[len(ref) + 1 :]):
+            highest = max([highest, *(int(n) for n in pattern.findall(text))])
+    for path in (_git_out(root, "ls-tree", "-r", "--name-only", "-z", ref) or "").split("\0"):
+        m = pattern.search(path.rsplit("/", 1)[-1]) if counts(path) else None
+        if m:
+            highest = max(highest, int(m.group(1)))
+    return highest
+
+
+def read_ledger(root: Path) -> dict[str, Any]:
+    """The ledger as {"team": {prefix: n}, "reserved": {prefix: {"n": n, "at": iso}}}. One written before
+    version 2 held every number this computer ever gave out, saved or not: it is not carried over."""
+    try:
+        data = json.loads((root / ".ks" / "id-ledger.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict) or data.get("version") != LEDGER_VERSION:
+        return {"team": {}, "reserved": {}}
+    team = data.get("team") if isinstance(data.get("team"), dict) else {}
+    reserved = data.get("reserved") if isinstance(data.get("reserved"), dict) else {}
+    return {"team": team, "reserved": reserved}
+
+
+def _live(entry: Any, floor: int, now: dt.datetime) -> int:
+    """A reserved number that still counts: given out lately, and not yet overtaken by a file."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("n"), int) or entry["n"] <= floor:
+        return 0
+    try:
+        age = now - dt.datetime.fromisoformat(str(entry.get("at")))
+    except (TypeError, ValueError):
+        return 0
+    return entry["n"] if dt.timedelta(0) <= age < dt.timedelta(hours=RESERVE_HOURS) else 0
+
+
+def allocate(root: Path, prefix: str, in_folder: int) -> int:
+    """The next number for a prefix, given the highest the folder's files use; written to the ledger."""
+    ledger = read_ledger(root)
+    now = dt.datetime.now(dt.timezone.utc)  # noqa: UP017
+    team = max(int(ledger["team"].get(prefix) or 0), team_used(root, prefix))
+    floor = max(team, in_folder)
+    number = max(floor, _live(ledger["reserved"].get(prefix), floor, now)) + 1
+    if team:
+        ledger["team"][prefix] = team
+    ledger["reserved"][prefix] = {"n": number, "at": now.isoformat(timespec="seconds")}
+    path = root / ".ks" / "id-ledger.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"version": LEDGER_VERSION, **ledger}, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return number
+
+
+# ---- discovery (pe_common.artifacts) -------------------------------------------------------------------------
+
+
+def sidecar_target(path: Path) -> Path:
+    exact = path.with_name(path.name[: -len(".meta.yaml")])
+    if exact.exists():
+        return exact
+    stem = exact.name
+    siblings = sorted(
+        p for p in path.parent.glob(f"{stem}.*") if p.is_file() and not p.name.endswith(".meta.yaml")
+    )
+    originals = [p for p in siblings if not p.name.endswith(TEXT_COPY_SUFFIX)]
+    siblings = originals or siblings
+    return siblings[0] if len(siblings) == 1 else exact
+
+
+def operations(path: Path) -> list[tuple[str, str]]:
+    """(x-trace id, version) of each operation in an OpenAPI file. Needs PyYAML."""
+    if yaml is None:
+        raise LiteError(f"{path.name}: contract operation versions need PyYAML (pip install pyyaml) or ks-trace")
+    doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if not isinstance(doc, dict) or "paths" not in doc:
+        return []
+    out = []
+    for item in (doc.get("paths") or {}).values():
+        for method, op in (item or {}).items():
+            if method not in HTTP_METHODS or not isinstance(op, dict):
+                continue
+            body = {k: v for k, v in op.items() if k not in TRACE_KEYS}
+            out.append((str(op.get("x-trace", "")), object_version(body)))
+    return out
+
+
+def scan_dirs(root: Path, extra: list[str] | tuple[str, ...] = ()) -> list[str]:
+    """The folders artifacts are in: docs/raw, artifacts and specs in a master repo; in an app repo (an existing
+    product's own repo is its record: references/project-context.md) all of docs/ as well. Plus `extra` (the
+    project's `.ks/drift.json` `scan`). A folder inside another one listed is left out."""
+    base = ["docs", "artifacts", "specs"] if (root / ".ks" / "app.yaml").is_file() else list(SCAN_DIRS)
+    wanted = list(dict.fromkeys(d.strip("/") for d in [*base, *extra] if d.strip("/")))
+    return [d for d in wanted if not any(d != o and d.startswith(o + "/") for o in wanted)]
+
+
+def discover(root: Path) -> tuple[dict[str, tuple[str, Path, str]], list[str]]:
+    """{id: (version, path, origin)} for every artifact under docs/raw, artifacts and specs (scan_dirs), and the
+    files skipped (contracts without PyYAML)."""
+    found: dict[str, tuple[str, Path, str]] = {}
+    skipped: list[str] = []
+    for top in scan_dirs(root):
+        base = root / top
+        if not base.exists():
+            continue
+        for path in sorted(p for p in base.rglob("*") if p.is_file()):
+            rel = path.relative_to(root).as_posix()
+            name, suffix = path.name, path.suffix.lower()
+            if name.endswith(".meta.yaml"):
+                text = path.read_text(encoding="utf-8")
+                sid = str((yaml.safe_load(text) or {}).get("id", "")) if yaml is not None else meta_id(text)
+                target = sidecar_target(path)
+                found.setdefault(sid, (bytes_version(target.read_bytes()) if target.exists() else "", path, "sidecar"))
+                continue
+            if rel.startswith("docs/raw/"):
+                continue
+            if suffix in TEXT_SUFFIXES:
+                try:
+                    raw, body = split(path.read_text(encoding="utf-8"), suffix)
+                except UnicodeDecodeError:
+                    continue
+                if raw is None:
+                    continue
+                aid = meta_id(raw)
+                found.setdefault(aid, (text_version(body), path, "file"))
+                if aid == "ASSUMPTIONS":
+                    matches = list(_ASM_HEADING.finditer(body))
+                    for i, m in enumerate(matches):
+                        end = matches[i + 1].start() if i + 1 < len(matches) else len(body)
+                        found.setdefault(m.group(1), (text_version(body[m.start() : end]), path, "assumption-section"))
+            elif suffix in OPENAPI_SUFFIXES and rel.startswith("specs/contracts/"):
+                try:
+                    for oid, ver in operations(path):
+                        found.setdefault(oid, (ver, path, "openapi-operation"))
+                except LiteError:
+                    skipped.append(rel)
+    found.pop("", None)
+    return found, skipped
+
+
+# ---- version (pe_common.cli cmd_version) ---------------------------------------------------------------------
+
+
+def version(path: Path, root: Path | None = None) -> list[str]:
+    """What `ks-trace version` prints, except that a client input in docs/raw (or its sidecar) gives the version
+    `derived_from` records for it: its bytes', as ks-trace's discovery, drift and rebaseline use. A trace ID
+    instead of a file looks the artifact up under root."""
+    if not path.exists() and root is not None:
+        found, _ = discover(root)
+        if str(path) in found:
+            return [found[str(path)][0]]
+        raise LiteError(f"{path}: no such file, and no artifact with that ID under {root}")
+    if path.name.endswith(".meta.yaml"):
+        target = sidecar_target(path)
+        return [bytes_version(target.read_bytes())]
+    if "raw" in path.parts and "docs" in path.parts and path.parts.index("raw") == path.parts.index("docs") + 1:
+        return [bytes_version(path.read_bytes())]
+    suffix = path.suffix.lower()
+    if suffix in TEXT_SUFFIXES:
+        return [text_version(split(path.read_text(encoding="utf-8"), suffix)[1])]
+    if path.name.endswith((".yaml", ".yml", ".json")) and "contracts" in path.parts:
+        return [f"{oid or '(no x-trace)'} {ver}" for oid, ver in operations(path)]
+    return [bytes_version(path.read_bytes())]
+
+
+# ---- rebaseline (pe_common.impact.rebaseline) ----------------------------------------------------------------
+
+_FLOW_MAP = re.compile(r"\{(?P<inner>[^{}\n]*)\}")
+
+
+def _rewrite_links_text(raw: str, current: dict[str, str]) -> tuple[str, list[dict[str, Any]]]:
+    """Move each derived_from link's version in raw front-matter YAML, without a YAML parser. Handles the two
+    layouts ks-trace and the skills write: flow mappings (`- {id: X, version: v}`, ks-trace's own) and block
+    mappings (`- id: X` / `  version: v`). Everything else is left exactly as written."""
+    moved: list[dict[str, Any]] = []
+
+    def new_version(up: str, old: str | None) -> str | None:
+        new = current.get(up)
+        if new and old != new:
+            moved.append({"id": up, "old": old, "new": new})
+            return new
+        return None
+
+    def flow(m: re.Match[str]) -> str:
+        parts = m.group("inner").split(",")
+        pairs = [(part.split(":", 1)[0].strip(), _scalar(part.split(":", 1)[1])) if ":" in part else ("", "")
+                 for part in parts]  # fmt: skip
+        keys = dict(pairs)
+        if "id" not in keys:
+            return m.group(0)
+        new = new_version(keys["id"], keys.get("version") or None)
+        if new is None:
+            return m.group(0)
+        if "version" in keys:
+            i = [k for k, _ in pairs].index("version")
+            lead = parts[i][: len(parts[i]) - len(parts[i].lstrip())]
+            parts[i] = f"{lead}version: {new}" + (" " if parts[i].endswith(" ") else "")
+            return "{" + ",".join(parts) + "}"
+        inner = m.group("inner").rstrip()
+        return "{" + inner + f", version: {new}" + m.group("inner")[len(inner) :] + "}"
+
+    out: list[str] = []
+    in_links = False
+    item: dict[str, Any] | None = None  # the block-mapping link being read: id, indent, version line index
+
+    def close_item() -> None:
+        nonlocal item
+        if item and item.get("id") and item.get("line") is None:
+            new = new_version(item["id"], None)
+            if new:
+                out.insert(item["after"] + 1, " " * item["indent"] + f"version: {new}")
+        item = None
+
+    for line in raw.split("\n"):
+        if line[:1] not in (" ", "\t", "-", "") and not line.startswith("#"):
+            close_item()
+            in_links = re.match(r"^derived_from:", line) is not None
+        if not in_links:
+            out.append(line)
+            continue
+        if "{" in line:
+            close_item()
+            out.append(_FLOW_MAP.sub(flow, line))
+            continue
+        dash = re.match(r"^(?P<ind>\s*)-\s+(?P<rest>.*)$", line)
+        if dash:
+            close_item()
+            item = {"indent": len(dash.group("ind")) + 2, "id": None, "line": None, "after": len(out)}
+            line_kv = dash.group("rest")
+        else:
+            line_kv = line.strip()
+        kv = re.match(r"^(?P<k>id|version):[ \t]*(?P<v>.*?)[ \t]*$", line_kv)
+        if item is not None and kv:
+            if kv.group("k") == "id":
+                item["id"] = _scalar(kv.group("v"))
+                if item["line"] is not None:  # `- version: v` came first
+                    i, old = item["line"], item["old"]
+                    new = new_version(item["id"], old or None)
+                    if new:
+                        out[i] = re.sub(r"version:.*$", f"version: {new}", out[i])
+            else:
+                item["old"] = _scalar(kv.group("v"))
+                item["line"] = len(out)
+                if item["id"]:
+                    new = new_version(item["id"], item["old"] or None)
+                    if new:
+                        line = line[: line.index("version:")] + f"version: {new}"
+        if item is not None:
+            item["after"] = len(out)
+        out.append(line)
+    close_item()
+    return "\n".join(out), moved
+
+
+def _set_status_text(raw: str) -> tuple[str, bool]:
+    m = re.search(r"^status:[ \t]*(?P<v>.*?)[ \t]*$", raw, re.M)
+    if m:
+        if _scalar(m.group("v")) == "current":
+            return raw, False
+        return raw[: m.start()] + "status: current" + raw[m.end() :], True
+    return raw.rstrip("\n") + "\nstatus: current", True
+
+
+def _join(meta: dict[str, Any], body: str, suffix: str) -> str:
+    dumped = yaml.safe_dump(meta, sort_keys=False, allow_unicode=True, default_flow_style=None).rstrip("\n")
+    if suffix.lower() in {".html", ".htm"}:
+        return f"<!--\n---\n{dumped}\n---\n-->\n{body.lstrip(chr(10))}"
+    return f"---\n{dumped}\n---\n{body.lstrip(chr(10))}"
+
+
+def rebaseline(root: Path, artifact_id: str) -> dict[str, Any]:
+    found, skipped = discover(root)
+    target = found.get(artifact_id)
+    if target is None:
+        raise LiteError(f"{artifact_id} not found in {root}")
+    _, path, origin = target
+    if origin != "file":
+        raise LiteError(f"{artifact_id} ({origin}) has no derived_from to rebaseline here; use ks-trace")
+    current = {aid: ver for aid, (ver, _, _) in found.items() if ver}
+    text = path.read_text(encoding="utf-8")
+    raw, body = split(text, path.suffix)
+    assert raw is not None
+    if yaml is not None:
+        meta = yaml.safe_load(raw) or {}
+        links, moved = [], []
+        for link in list(meta.get("derived_from") or []):
+            new = current.get(str(link.get("id")))
+            if new and link.get("version") != new:
+                moved.append({"id": str(link.get("id")), "old": link.get("version"), "new": new})
+                link = {**link, "version": new}
+            links.append(link)
+        meta["derived_from"] = links
+        status_changed = meta.get("status") != "current"
+        meta["status"] = "current"
+        path.write_text(_join(meta, body, path.suffix), encoding="utf-8")
+    else:
+        if raw.strip().startswith("{"):
+            raise LiteError(f"{path.name}: one-line front-matter needs PyYAML (pip install pyyaml) or ks-trace")
+        new_raw, moved = _rewrite_links_text(raw, current)
+        new_raw, status_changed = _set_status_text(new_raw)
+        head = text[: text.index(raw)]
+        tail = text[text.index(raw) + len(raw) :]
+        path.write_text(head + new_raw + tail, encoding="utf-8")
+    missing = sorted({str(m) for m in _link_ids(raw)} - set(current))
+    return {
+        "id": artifact_id,
+        "path": path.relative_to(root).as_posix(),
+        "links": moved,
+        "status_changed": status_changed,
+        "not_found": missing,  # upstreams not in --root: their versions were left as they were
+        "skipped": skipped,
+    }
+
+
+def _link_ids(raw: str) -> list[str]:
+    if yaml is not None:
+        meta = yaml.safe_load(raw) or {}
+        return [str(link.get("id")) for link in meta.get("derived_from") or [] if isinstance(link, dict)]
+    ids, in_links = [], False
+    for line in raw.split("\n"):
+        if line[:1] not in (" ", "\t", "-", ""):
+            in_links = line.startswith("derived_from:")
+        if in_links:
+            ids += [_scalar(x) for x in re.findall(r"\bid:[ \t]*([^,}\n]+)", line)]
+    return ids
+
+
+# ---- companions (pe_common.version, pe_common.validate._check_companions) ---------------------------------------
+# A companion generated from a Markdown artifact carries `built from CAP-001@<version>; content <fingerprint>`: in
+# an Office file's document properties, an HTML comment, or a JSON field (`built_from`).
+
+ZIP_SUFFIXES = (".xlsx", ".xlsm", ".docx", ".pptx")
+MARK_RE = re.compile(
+    r"built from (?P<id>[A-Z][A-Za-z0-9-]*)@(?P<version>[0-9a-f]{12})(?:;\s*content (?P<content>[0-9a-f]{12}))?"
+)
+_HTML_MARK_RE = re.compile(r"[ \t]*<!--\s*built from [^>]*?-->[ \t]*\r?\n?")
+_REBUILD = {
+    "CAP": "capability_matrix.py build {md} (the build-capability-matrix skill)",
+    "PRM": "permission_matrix.py build {md} (the build-permission-matrix skill)",
+    "PRT": "prototype.py render {dir}/prototype.spec.json --out {dir} --repo . (the build-prototype skill)",
+    "UG": "docx_lite.py {md} (the write-user-guide skill)",
+    "TECH": "remake it from {md}, then tech_check.py stamp {file} --from {md} (the write-technical-document skill)",
+}
+COMPANIONS: dict[str, list[str]] = {  # by ID prefix: the companions beside the Markdown ({stem}: its name without .md)
+    "CAP": ["{stem}.xlsx"],
+    "PRM": ["{stem}.xlsx", "{id}.permissions.json"],
+    "PRT": ["index.html"],
+    "UG": ["{stem}.docx"],
+    "TECH": ["{stem}.docx", "{stem}.html"],
+}
+
+
+def companion_content_version(name: str, data: bytes) -> str:
+    lower = name.lower()
+    if lower.endswith(ZIP_SUFFIXES):
+        digest = hashlib.sha256()
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            for part in sorted(z.namelist()):
+                if part.startswith("docProps/"):
+                    continue
+                digest.update(part.encode("utf-8") + b"\0" + z.read(part) + b"\0")
+        return digest.hexdigest()[:12]
+    if lower.endswith(".json"):
+        obj = json.loads(data.decode("utf-8"))
+        if isinstance(obj, dict):
+            obj = {k: v for k, v in obj.items() if k != "built_from"}
+        return object_version(obj)
+    return text_version(_HTML_MARK_RE.sub("", data.decode("utf-8")))
+
+
+def read_companion_mark(name: str, data: bytes) -> dict[str, str] | None:
+    lower = name.lower()
+    try:
+        if lower.endswith(ZIP_SUFFIXES):
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                names = set(z.namelist())
+                text = " ".join(z.read(p).decode("utf-8", "replace")
+                                for p in ("docProps/core.xml", "docProps/custom.xml") if p in names)
+        elif lower.endswith(".json"):
+            mark = json.loads(data.decode("utf-8")).get("built_from")
+            if isinstance(mark, dict):
+                if not (mark.get("id") and mark.get("version")):
+                    return None
+                return {k: str(mark.get(k) or "") for k in ("id", "version", "content")}
+            text = str(mark or "")
+            if text and not text.startswith("built from"):
+                text = f"built from {text}"
+        else:
+            text = data.decode("utf-8", "replace")
+    except (zipfile.BadZipFile, UnicodeDecodeError, ValueError, AttributeError):
+        return None
+    m = MARK_RE.search(text)
+    if not m:
+        return None
+    return {"id": m.group("id"), "version": m.group("version"), "content": m.group("content") or ""}
+
+
+def companions(root: Path) -> list[dict[str, str]]:
+    """The warnings `ks-trace validate` gives for companions: built from an older version of their Markdown,
+    changed after they were built, or saying nothing about what they were built from. A missing one is fine."""
+    found, _ = discover(root)
+    out: list[dict[str, str]] = []
+    for aid, (ver, path, origin) in sorted(found.items(), key=lambda kv: kv[1][1].as_posix()):
+        if origin == "file":
+            out += companion_warnings(root, aid, ver, path)
+    return out
+
+
+def companion_warnings(root: Path, aid: str, ver: str, path: Path) -> list[dict[str, str]]:
+    """The companions() warnings for one Markdown artifact (its ID, current version and file)."""
+    prefix = aid.split("-", 1)[0]
+    if prefix not in COMPANIONS or path.suffix.lower() != ".md" or not ver:
+        return []
+    out: list[dict[str, str]] = []
+    md = path.relative_to(root).as_posix()
+    folder = path.parent.relative_to(root).as_posix()
+    for pattern in COMPANIONS[prefix]:
+        comp = path.parent / pattern.format(stem=path.stem, id=aid)
+        if not comp.is_file():
+            continue
+        rel = comp.relative_to(root).as_posix()
+        rebuild = _REBUILD[prefix].format(md=md, dir=folder, file=rel)
+        data = comp.read_bytes()
+        mark = read_companion_mark(comp.name, data)
+        if mark is None:
+            out.append({"level": "warning", "path": rel, "message": f"{comp.name} doesn't say which version of "
+                        f"{aid} it was built from (built before this check, or by hand): rebuild it: {rebuild}"})
+        elif mark["id"] != aid:
+            out.append({"level": "warning", "path": rel,
+                        "message": f"{comp.name} was built from {mark['id']}, not {aid}: rebuild it: {rebuild}"})
+        else:
+            if mark["version"] != ver:
+                out.append({"level": "warning", "path": md, "message": f"{comp.name} was built from "
+                            f"{aid}@{mark['version']}, which is now @{ver}: rebuild it: {rebuild}"})
+            if mark["content"] and mark["content"] != companion_content_version(comp.name, data):
+                out.append({"level": "warning", "path": rel, "message": f"{comp.name} was changed after it was "
+                            f"built (edited by hand, or opened and saved): edits there are never read back. Carry "
+                            f"any change into {md} (a copy the client sent back is a client input: file it "
+                            f"through the intake skill), then rebuild it: {rebuild}"})
+    return out
+
+
+# ---- drift: what is built on what, and which links are stale (trace-conventions.md, "Documents stay in step") ---
+# The trace graph from every artifact's `derived_from` (front-matter, a sidecar, an OpenAPI operation's
+# x-derived-from), read without a YAML parser and only as far as the front-matter, so ks-core's after-edit hook
+# (hooks/drift.py) can run it on every edit. Versions are worked out only when asked for, with the functions above
+# (pe_common.version's algorithm: there is one). A project can add to it in `.ks/drift.json`:
+#   {"scan": ["docs/testing"],                          more folders holding traced artifacts
+#    "fixed_ids": {"artifacts/brd/BRD.md": "BRD"},      an ID for a source written without front-matter
+#    "generated": {"MASTER-SPEC": "python3 tools/spec.py"},  artifacts rebuilt by a command, never edited
+#    "untraced": [["specs/data-model/", "python3 tools/erd.py"]],  outputs with no ID, rebuilt when files here change
+#    "log": "docs/reviews/rebaseline-log.md"}           where rebaselines are logged
+
+DRIFT_CONFIG = ".ks/drift.json"
+DEFAULT_LOG = "docs/reviews/rebaseline-log.md"
+FIXED_IDS = {  # a master repo's and an existing product's default places (references/project-context.md)
+    "artifacts/brd/BRD.md": "BRD", "artifacts/glossary.md": "GLOSSARY", "artifacts/assumptions.md": "ASSUMPTIONS",
+    "artifacts/processes/GAP.md": "GAP", "docs/brd/BRD.md": "BRD", "docs/glossary.md": "GLOSSARY",
+    "docs/assumptions.md": "ASSUMPTIONS", "docs/processes/GAP.md": "GAP",
+}  # fmt: skip
+CONTRACT_DIRS = ("specs/contracts/", "docs/api/")
+_WALK_SKIP = SKIP | {"__pycache__"}
+_HEAD_BYTES = 16384
+_OWNER_CHARS = re.compile(r"[^\w.@ -]")
+
+
+def _safe_rel(path: object) -> bool:
+    """A path inside the repo, as a config file may name one: relative, no `..`, no drive."""
+    if not isinstance(path, str) or not path.strip() or path.startswith(("/", "\\")) or ":" in path:
+        return False
+    return ".." not in path.replace("\\", "/").split("/")
+
+
+def drift_config(root: Path) -> dict[str, Any]:
+    """The defaults, with the project's `.ks/drift.json` (if any) added. A value of the wrong shape is ignored."""
+    cfg: dict[str, Any] = {"scan": [], "fixed_ids": dict(FIXED_IDS), "generated": {}, "untraced": [],
+                           "log": DEFAULT_LOG}  # fmt: skip
+    try:
+        user = json.loads((root / DRIFT_CONFIG).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return cfg
+    if not isinstance(user, dict):
+        return cfg
+    if isinstance(user.get("scan"), list):
+        cfg["scan"] = [s.replace("\\", "/").strip("/") for s in user["scan"] if _safe_rel(s)]
+    if isinstance(user.get("fixed_ids"), dict):
+        cfg["fixed_ids"].update({k: str(v) for k, v in user["fixed_ids"].items() if _safe_rel(k) and v})
+    if isinstance(user.get("generated"), dict):
+        cfg["generated"] = {str(k): v for k, v in user["generated"].items() if isinstance(v, str) and v.strip()}
+    untraced = user.get("untraced")
+    pairs = list(untraced.items()) if isinstance(untraced, dict) else untraced if isinstance(untraced, list) else []
+    cfg["untraced"] = [(p[0], p[1]) for p in pairs if isinstance(p, (list, tuple)) and len(p) == 2
+                       and _safe_rel(p[0]) and isinstance(p[1], str) and p[1].strip()]  # fmt: skip
+    if _safe_rel(user.get("log")):
+        cfg["log"] = user["log"]
+    return cfg
+
+
+def _block(lines: list[str], start: int, indent: int) -> str:
+    """A YAML key's value from lines[start] (the key, at `indent`): the rest of its line, and every line after it
+    indented deeper, or a list item at the same indent."""
+    out = [lines[start].split(":", 1)[1]]
+    for line in lines[start + 1 :]:
+        text = line.lstrip(" \t")
+        if not text.strip() or text.startswith("#"):
+            continue
+        depth = len(line) - len(text)
+        if depth > indent or (depth == indent and text.startswith("-")):
+            out.append(line)
+            continue
+        break
+    return "\n".join(out)
+
+
+def _pairs(block: str) -> list[tuple[str, str]]:
+    """(id, version) of each link in a derived_from value: flow mappings (`- {id: X, version: v}`, ks-trace's
+    own) and block mappings (`- id: X` / `  version: v`), as _rewrite_links_text reads them."""
+    out: list[tuple[str, str]] = []
+    for m in _FLOW_MAP.finditer(block):
+        kv = dict((k.strip(), _scalar(v)) for k, _, v in (p.partition(":") for p in m.group("inner").split(",")))
+        if kv.get("id"):
+            out.append((kv["id"], kv.get("version", "")))
+    item: dict[str, str] | None = None
+    for line in _FLOW_MAP.sub("", block).split("\n"):
+        dash = re.match(r"^\s*-\s*(.*)$", line)
+        if dash:
+            if item and item.get("id"):
+                out.append((item["id"], item.get("version", "")))
+            item, line = {}, dash.group(1)
+        kv = re.match(r"^\s*(id|version):[ \t]*(.*?)[ \t]*$", line)
+        if kv and item is not None:
+            item[kv.group(1)] = _scalar(kv.group(2))
+    if item and item.get("id"):
+        out.append((item["id"], item.get("version", "")))
+    return out
+
+
+def front_links(raw: str) -> list[tuple[str, str]]:
+    """(id, recorded version) of each `derived_from` link in front-matter YAML, without a YAML parser."""
+    flow = raw.strip()
+    if flow.startswith("{"):
+        at = flow.find("derived_from:")
+        return _pairs(flow[at:]) if at >= 0 else []
+    lines = raw.split("\n")
+    for i, line in enumerate(lines):
+        if line.startswith("derived_from:"):
+            return _pairs(_block(lines, i, 0))
+    return []
+
+
+def _contract_ops(text: str) -> list[tuple[str, list[tuple[str, str]], str]]:
+    """(x-trace id, links, owner) of each operation of an OpenAPI file written in YAML, read as text."""
+    lines = text.split("\n")
+    depth = [len(line) - len(line.lstrip(" ")) if line.strip() else None for line in lines]
+    ops = []
+    for i, line in enumerate(lines):
+        m = re.match(r"^( *)x-trace:[ \t]*(.+?)[ \t]*$", line)
+        if not m:
+            continue
+        ind = len(m.group(1))
+        start, end = i, i + 1
+        while start > 0 and (depth[start - 1] is None or depth[start - 1] >= ind):  # type: ignore[operator]
+            start -= 1
+        while end < len(lines) and (depth[end] is None or depth[end] >= ind):  # type: ignore[operator]
+            end += 1
+        body, links, owner = lines[start:end], [], "fde"
+        for j, op_line in enumerate(body):
+            if op_line.startswith(" " * ind + "x-derived-from:"):
+                links = _pairs(_block(body, j, ind))
+            elif op_line.startswith(" " * ind + "x-owner:"):
+                owner = _scalar(op_line.split(":", 1)[1])
+        ops.append((_scalar(m.group(2)), links, owner))
+    return ops
+
+
+def _json_ops(text: str) -> list[tuple[str, list[tuple[str, str]], str]]:
+    doc = json.loads(text)
+    out = []
+    for item in (doc.get("paths") or {}).values() if isinstance(doc, dict) else ():
+        for method, op in (item or {}).items():
+            if method in HTTP_METHODS and isinstance(op, dict) and op.get("x-trace"):
+                links = [(str(d.get("id")), str(d.get("version", ""))) for d in op.get("x-derived-from") or []
+                         if isinstance(d, dict) and d.get("id")]  # fmt: skip
+                out.append((str(op["x-trace"]), links, str(op.get("x-owner") or "fde")))
+    return out
+
+
+class TraceGraph:
+    """Every traced artifact under the scan folders: {id: {id, path, origin, owner, type, links}}, with
+    `by_path` (repo path -> its IDs; a client input's file -> its sidecar's ID) and versions on demand."""
+
+    def __init__(self, root: Path, cfg: dict[str, Any] | None = None) -> None:
+        self.root = root
+        self.cfg = cfg if cfg is not None else drift_config(root)
+        self.nodes: dict[str, dict[str, Any]] = {}
+        self.by_path: dict[str, list[str]] = {}
+        self._versions: dict[str, str] = {}
+        self._children: dict[str, list[tuple[str, str]]] | None = None
+        for top in scan_dirs(root, self.cfg["scan"]):
+            for path, rel in self._walk(root / top, top):
+                try:
+                    self._read(path, rel)
+                except (OSError, UnicodeDecodeError, ValueError):
+                    continue  # unreadable: not traced here (ks-trace validate names it)
+
+    @staticmethod
+    def _walk(base: Path, top: str) -> Any:
+        """(file, its repo path) under base, the folder `top` of the repo, in a stable order."""
+        start = len(str(base))
+        for folder, dirs, files in os.walk(base):
+            dirs[:] = sorted(d for d in dirs if d not in _WALK_SKIP)
+            sub = folder[start:].replace(os.sep, "/").strip("/")
+            prefix = f"{top}/{sub}/" if sub else f"{top}/"
+            for name in sorted(files):
+                yield Path(folder, name), prefix + name
+
+    def _add(self, aid: str, rel: str, origin: str, owner: str, kind: str, links: list[tuple[str, str]],
+             also: str | None = None, version: str | None = None) -> None:  # fmt: skip
+        if not aid or aid in self.nodes:
+            return
+        owner = _OWNER_CHARS.sub("", owner)[:40] or "?"
+        self.nodes[aid] = {"id": aid, "path": rel, "origin": origin, "owner": owner, "type": kind, "links": links}
+        self.by_path.setdefault(rel, []).append(aid)
+        if also:
+            self.by_path.setdefault(also, []).append(aid)
+        if version is not None:
+            self._versions[aid] = version
+
+    def _read(self, path: Path, rel: str) -> None:
+        name, suffix = path.name, path.suffix.lower()
+        if name.endswith(".meta.yaml"):
+            raw = path.read_text(encoding="utf-8")
+            target = sidecar_target(path)
+            also = target.relative_to(self.root).as_posix() if target.exists() else None
+            self._add(top_key(raw, "id"), rel, "sidecar", top_key(raw, "owner"), top_key(raw, "type") or "source",
+                      front_links(raw), also)  # fmt: skip
+            return
+        if rel.startswith("docs/raw/"):
+            return  # a client input: its sidecar is the artifact
+        if suffix in TEXT_SUFFIXES:
+            with path.open("rb") as fh:
+                head = fh.read(_HEAD_BYTES)
+                more = len(head) == _HEAD_BYTES
+            text = head.decode("utf-8", errors="ignore")
+            raw, _ = split(text, suffix)
+            if raw is None and more and text.lstrip().startswith(("---", "<!--")):
+                text = path.read_text(encoding="utf-8")  # front-matter longer than the first read
+                raw, _ = split(text, suffix)
+            if raw is None:
+                fixed = self.cfg["fixed_ids"].get(rel)
+                if fixed:
+                    self._add(fixed, rel, "fixed", "", "document", [])
+                return
+            aid = top_key(raw, "id")
+            self._add(aid, rel, "file", top_key(raw, "owner"), top_key(raw, "type"), front_links(raw))
+            if aid == "ASSUMPTIONS":
+                _, body = split(path.read_text(encoding="utf-8"), suffix)
+                matches = list(_ASM_HEADING.finditer(body))
+                for i, m in enumerate(matches):
+                    end = matches[i + 1].start() if i + 1 < len(matches) else len(body)
+                    self._add(m.group(1), rel, "assumption-section", top_key(raw, "owner"), "assumption", [],
+                              version=text_version(body[m.start() : end]))  # fmt: skip
+        elif suffix in OPENAPI_SUFFIXES and rel.startswith(CONTRACT_DIRS):
+            text = path.read_text(encoding="utf-8")
+            for oid, links, owner in _json_ops(text) if suffix == ".json" else _contract_ops(text):
+                self._add(oid, rel, "openapi-operation", owner, "api", links)
+
+    def version(self, aid: str) -> str:
+        """The artifact's current version ("" when it can't be worked out: an operation's needs PyYAML)."""
+        if aid in self._versions:
+            return self._versions[aid]
+        node = self.nodes.get(aid)
+        ver = ""
+        if node is not None:
+            path = self.root / node["path"]
+            try:
+                if node["origin"] == "sidecar":
+                    target = sidecar_target(path)
+                    ver = bytes_version(target.read_bytes()) if target.exists() else ""
+                elif node["origin"] in ("file", "fixed"):
+                    ver = text_version(split(path.read_text(encoding="utf-8"), path.suffix)[1])
+                elif node["origin"] == "openapi-operation":
+                    for oid, v in self._op_versions(path):
+                        self._versions.setdefault(oid, v)
+                    ver = self._versions.get(aid, "")
+            except (OSError, UnicodeDecodeError, ValueError, LiteError):
+                ver = ""
+        self._versions[aid] = ver
+        return ver
+
+    @staticmethod
+    def _op_versions(path: Path) -> list[tuple[str, str]]:
+        if path.suffix.lower() != ".json":
+            return operations(path)
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        return [(str(op.get("x-trace", "")), object_version({k: v for k, v in op.items() if k not in TRACE_KEYS}))
+                for item in (doc.get("paths") or {}).values() for method, op in (item or {}).items()
+                if method in HTTP_METHODS and isinstance(op, dict)]  # fmt: skip
+
+    def children(self) -> dict[str, list[tuple[str, str]]]:
+        """upstream id -> [(dependent id, the version it records)]."""
+        if self._children is None:
+            self._children = {}
+            for aid, node in self.nodes.items():
+                for up, recorded in node["links"]:
+                    self._children.setdefault(up, []).append((aid, recorded))
+        return self._children
+
+    def resolve(self, target: str) -> list[str]:
+        """The IDs a trace ID or a file (repo-relative or absolute) stands for."""
+        if target in self.nodes:
+            return [target]
+        path = Path(target)
+        try:
+            rel = (path if path.is_absolute() else Path.cwd() / path).resolve().relative_to(self.root.resolve())
+        except (ValueError, OSError):
+            rel = path
+        return list(self.by_path.get(rel.as_posix(), self.by_path.get(target.replace("\\", "/"), [])))
+
+    def downstream(self, ids: list[str], only_stale: bool = False) -> tuple[list[str], list[str]]:
+        """(direct, further): the artifacts built straight on `ids` and, transitively, those built on them. With
+        only_stale, `direct` is those recording a version of `ids` other than the current one (all of them when
+        a version can't be worked out), and `further` follows from those alone."""
+        kids, start = self.children(), set(ids)
+        direct: list[str] = []
+        for aid in ids:
+            current = self.version(aid) if only_stale else ""
+            for child, recorded in sorted(kids.get(aid, [])):
+                if child in start or child in direct:
+                    continue
+                if not only_stale or not current or recorded != current:
+                    direct.append(child)
+        seen, further, queue = start | set(direct), [], list(direct)
+        while queue:
+            for child, _ in sorted(kids.get(queue.pop(0), [])):
+                if child not in seen:
+                    seen.add(child)
+                    further.append(child)
+                    queue.append(child)
+        return direct, further
+
+    def stale(self, sources: set[str] | None = None) -> list[dict[str, str]]:
+        """Each link recording a version of its upstream other than the current one (only upstreams in `sources`,
+        when given): the document, its path and owner, the upstream, the recorded and current versions."""
+        out = []
+        for aid, node in sorted(self.nodes.items(), key=lambda kv: (kv[1]["path"], kv[0])):
+            for up, recorded in node["links"]:
+                if up not in self.nodes or (sources is not None and up not in sources):
+                    continue
+                current = self.version(up)
+                if current and recorded != current:
+                    out.append({"doc": aid, "path": node["path"], "owner": node["owner"], "source": up,
+                                "source_path": self.nodes[up]["path"], "recorded": recorded, "current": current})
+        return out
+
+    def companion_warnings(self, aid: str) -> list[dict[str, str]]:
+        node = self.nodes.get(aid)
+        if node is None or node["origin"] != "file":
+            return []
+        return companion_warnings(self.root, aid, self.version(aid), self.root / node["path"])
+
+    def untraced(self, rel: str) -> list[str]:
+        """The rebuild commands `.ks/drift.json` gives for untraced outputs under `rel`'s folder."""
+        return [cmd for prefix, cmd in self.cfg["untraced"] if rel.startswith(prefix)]
+
+
+def _gh_escape(text: str, prop: bool = False) -> str:
+    """A GitHub workflow command's text (or a property's, which also escapes `:` and `,`)."""
+    out = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    return out.replace(":", "%3A").replace(",", "%2C") if prop else out
+
+
+def _cell(text: object) -> str:
+    return " ".join(str(text).split()).replace("|", "\\|")
+
+
+def stale_report(graph: TraceGraph, items: list[dict[str, str]], ci: bool) -> str:
+    """What `stale` prints: one line per changed upstream; in CI, a ::warning per stale link (and the job summary
+    table, written by main)."""
+    if ci:
+        lines = [f"::warning file={_gh_escape(s['path'], True)},title={_gh_escape('Stale: ' + s['doc'], True)}::"
+                 + _gh_escape(f"{s['doc']} was built from {s['source']}@{s['recorded']}, which is now "
+                              f"@{s['current']} ({s['source_path']}). Its owner ({s['owner']}) updates it, or "
+                              "rebaselines it with a reason if it isn't affected.")
+                 for s in items]  # fmt: skip
+        return "\n".join([*lines, f"{len(items)} stale link(s) in {len(graph.nodes)} traced artifacts"])
+    by_source: dict[str, list[dict[str, str]]] = {}
+    for s in items:
+        by_source.setdefault(s["source"], []).append(s)
+    lines = [f"{src} changed -> stale: " + ", ".join(f"{x['doc']} (owner: {x['owner']})" for x in rows)
+             for src, rows in sorted(by_source.items())]  # fmt: skip
+    total = (f"{len(items)} stale link(s) across {len({s['doc'] for s in items})} document(s), "
+             f"{len(graph.nodes)} traced") if items else f"No stale documents ({len(graph.nodes)} traced)"  # fmt: skip
+    return "\n".join([*lines, total])
+
+
+def stale_summary(graph: TraceGraph, items: list[dict[str, str]]) -> str:
+    """The Markdown for the CI job summary ($GITHUB_STEP_SUMMARY)."""
+    if not items:
+        return f"## Stale documents\n\nNone: every link records its upstream's current version ({len(graph.nodes)} traced).\n"
+    rows = "\n".join(f"| {_cell(s['doc'])} | {_cell(s['owner'])} | {_cell(s['source'])} | "
+                     f"{s['recorded'] or '—'} → {s['current']} | `{_cell(s['path'])}` |" for s in items)  # fmt: skip
+    return (f"## Stale documents\n\n{len(items)} stale link(s) across {len({s['doc'] for s in items})} document(s). "
+            "Each is built on an upstream that has changed since: its owner updates it, or rebaselines it with a "
+            "reason (the rebaseline skill) if the change doesn't affect it.\n\n"
+            "| Document | Owner | Built from | Recorded → current | File |\n|---|---|---|---|---|\n" + rows + "\n")
+
+
+# ---- the rebaseline log (pe_common.impact.log_rebaseline writes the same line) -----------------------------------
+
+REBASELINE_LOG_HEADER = (
+    "# Rebaseline log\n\nEach line: a document's owner reviewed a change to what it was built from and confirmed "
+    "it (or updated it), so its recorded source versions were brought up to date. Written by `ks-trace rebaseline` "
+    "and `ks-trace-lite rebaseline --reason`.\n\n"
+    "| Date | Document | Sources moved (old → new) | By | Reason |\n|---|---|---|---|---|\n"
+)
+
+
+def rebaseline_by(root: Path) -> str:
+    """Who rebaselined: the git user of the repo, else the signed-in account's name."""
+    name = (_git_out(root, "config", "user.name") or "").strip()
+    return name or os.environ.get("GIT_AUTHOR_NAME") or os.environ.get("USERNAME") or os.environ.get("USER") or "unknown"
+
+
+def log_rebaseline(root: Path, result: dict[str, Any], reason: str, by: str | None = None,
+                   today: dt.date | None = None) -> Path | None:  # fmt: skip
+    """Append the rebaseline's line to the log (`.ks/drift.json` `log`, default docs/reviews/rebaseline-log.md):
+    date, document, the sources that moved (old → new), who and why. Nothing when nothing changed."""
+    if not reason.strip() or not (result.get("links") or result.get("status_changed")):
+        return None
+    path = root / drift_config(root)["log"]
+    moved = ", ".join(f"{m['id']} {m['old'] or '—'} → {m['new']}" for m in result.get("links") or [])
+    line = (f"| {(today or dt.date.today()).isoformat()} | {_cell(result['id'])} (`{_cell(result['path'])}`) | "
+            f"{_cell(moved or 'none (status set to current)')} | {_cell(by or rebaseline_by(root))} | {_cell(reason)} |\n")  # fmt: skip
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = not path.exists() or not path.read_text(encoding="utf-8").strip()
+    with path.open("a", encoding="utf-8", newline="\n") as fh:
+        fh.write((REBASELINE_LOG_HEADER if new else "") + line)
+    return path
+
+
+# ---- CLI -----------------------------------------------------------------------------------------------------
+
+
+def find_root(start: Path) -> Path:
+    for folder in (start, *start.parents):
+        if (folder / ".ks").is_dir():
+            return folder
+    return start
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="ks_trace_lite.py", description=__doc__.split("\n\n")[0])
+    ap.add_argument("--root", default=None, help="the master repo, or a scratch folder with its files")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    n = sub.add_parser("next-id")
+    n.add_argument("prefix")
+    v = sub.add_parser("version")
+    v.add_argument("file", help="an artifact's file, or its trace ID (looked up under --root)")
+    r = sub.add_parser("rebaseline")
+    r.add_argument("id")
+    r.add_argument("--reason", default="")
+    r.add_argument("--json", action="store_true")
+    r.add_argument("--by", default=None, help="who reviewed it, for the log (default: the repo's git user)")
+    c = sub.add_parser("companions", help="companions not rebuilt since their Markdown changed, or changed by hand")
+    c.add_argument("--json", action="store_true")
+    s = sub.add_parser("stale", help="links recording an older version of their upstream, with owners")
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--ci", action="store_true", help="GitHub ::warning lines and a job summary table")
+    s.add_argument("--strict", action="store_true", help="exit 1 when anything is stale")
+    i = sub.add_parser("impact", help="everything built on an artifact, transitively")
+    i.add_argument("target", help="an artifact's file, or its trace ID")
+    i.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+    root = Path(args.root).resolve() if args.root else find_root(Path.cwd().resolve())
+    for stream in (sys.stdout, sys.stderr):  # → and — on a Windows console
+        with contextlib.suppress(AttributeError, ValueError):
+            stream.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
+    try:
+        if args.cmd == "next-id":
+            print(next_id(root, args.prefix.upper()))
+        elif args.cmd == "version":
+            print("\n".join(version(Path(args.file), root)))
+        elif args.cmd == "companions":
+            found = companions(root)
+            if args.json:
+                print(json.dumps(found, indent=2))
+            else:
+                print("\n".join(f"{w['level']}: {w['path']}: {w['message']}" for w in found)
+                      or "companions: all built from the current version of their Markdown")
+        elif args.cmd == "stale":
+            graph = TraceGraph(root)
+            items = graph.stale()
+            if args.json:
+                print(json.dumps(items, indent=2))
+            else:
+                print(stale_report(graph, items, args.ci))
+            summary = os.environ.get("GITHUB_STEP_SUMMARY")
+            if args.ci and summary:
+                with open(summary, "a", encoding="utf-8") as fh:
+                    fh.write(stale_summary(graph, items))
+            return 1 if args.strict and items else 0
+        elif args.cmd == "impact":
+            graph = TraceGraph(root)
+            ids = graph.resolve(args.target)
+            if not ids:
+                raise LiteError(f"{args.target}: not a traced artifact under {root}")
+            direct, further = graph.downstream(ids)
+            rows = [{"id": a, "level": 1 if a in direct else 2, "path": graph.nodes[a]["path"],
+                     "owner": graph.nodes[a]["owner"], "generated": graph.cfg["generated"].get(a)}
+                    for a in direct + further]  # fmt: skip
+            if args.json:
+                print(json.dumps({"ids": ids, "dependents": rows}, indent=2))
+            else:
+                print(f"{', '.join(ids)}: {len(rows)} artifact(s) built on it")
+                for row in rows:
+                    gen = f"  (generated: {row['generated']})" if row["generated"] else ""
+                    print(f"  L{row['level']} {row['id']}  {row['path']}  (owner: {row['owner']}){gen}")
+        else:
+            result = rebaseline(root, args.id)
+            if args.reason:
+                result["trailers"] = [f"Rebaseline: {args.id}", f"Rebaseline-Reason: {args.reason}"]
+                log = log_rebaseline(root, result, args.reason, args.by)
+                result["log"] = log.relative_to(root).as_posix() if log else None
+            if args.json:
+                print(json.dumps(result, indent=2))
+            else:
+                moved = ", ".join(f"{m['id']} {m['old']}→{m['new']}" for m in result["links"]) or "links already current"
+                print(f"{args.id}: {moved}; status current")
+                if result.get("log"):
+                    print(f"logged in {result['log']}")
+                if result["not_found"]:
+                    print(f"not in --root, left as they were: {', '.join(result['not_found'])}", file=sys.stderr)
+    except LiteError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

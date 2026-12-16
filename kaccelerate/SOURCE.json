@@ -1,0 +1,36 @@
+{
+  "repo": "Ksquare-Solutions-And-Accelerators/KSquare-Delivery-Platform",
+  "commit": "97da306",
+  "date": "2026-12-16",
+  "syncedAt": "2026-12-16T07:09:28.173Z",
+  "skills": [
+    "ks-ba/map-data",
+    "ks-ba/catalogue-rules",
+    "ks-ba/map-states",
+    "ks-ba/write-decision-table",
+    "ks-ba/map-as-is-to-be",
+    "ks-ba/track-decisions",
+    "ks-ba/extract-requirements",
+    "ks-ba/create-stories",
+    "ks-ba/plan-data-migration",
+    "ks-fde/design-api-contract",
+    "ks-fde/design-solution",
+    "ks-fde/write-adr",
+    "ks-fde/design-deployment",
+    "ks-fde/review-security",
+    "ks-fde/build-story",
+    "ks-fde/review-code",
+    "ks-fde/audit-nfrs",
+    "ks-fde/set-up-test-framework",
+    "ks-fde/design-tests",
+    "ks-fde/automate-tests",
+    "ks-fde/trace-coverage",
+    "ks-product/plan-waves",
+    "ks-ops/set-up-pipeline",
+    "ks-ops/plan-release"
+  ],
+  "supportOnly": [
+    "ks-fde/audit-security"
+  ],
+  "missing": []
+}

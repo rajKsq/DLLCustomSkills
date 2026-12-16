@@ -1,0 +1,1110 @@
+#!/usr/bin/env python3
+"""ks-run: an app repo's containers on this computer, in one command (ENV-02).
+
+The run-app skill calls it, so starting an app is one tool call and a short report, not Claude typing Docker
+commands and reading their output a step at a time. People can run it themselves too. From the app repo:
+
+    python3 <ks-fde>/scripts/ks-run doctor [--json]        # Docker, Compose and the repo's compose file: ready?
+    python3 <ks-fde>/scripts/ks-run up [--json] [--no-build] [--timeout SECONDS] [SERVICE …]
+    python3 <ks-fde>/scripts/ks-run status [--json]        # what is running now, its addresses and database
+    python3 <ks-fde>/scripts/ks-run logs SERVICE [--lines N]
+    python3 <ks-fde>/scripts/ks-run down [--volumes]       # stop; --volumes also deletes the containers' data
+    python3 <ks-fde>/scripts/ks-run sandbox up [--ref BRANCH | --pr N]   # a throwaway copy beside yours
+    python3 <ks-fde>/scripts/ks-run sandbox status | logs SERVICE | down
+    python3 <ks-fde>/scripts/ks-run preview start [--no-build] [--timeout SECONDS] | status | stop   # live preview
+
+A sandbox is a second, disposable copy of the app: this working copy (uncommitted changes included), a branch or
+commit (`--ref`), or a pull request (`--pr`). It runs as its own Compose project, on its own free ports, with its
+own fresh volumes, so the person's own running copy and its data are never touched; its database starts empty,
+migrated and seeded (a `seed` service, run even when it sits under the `seed` profile) and is deleted with it. One
+sandbox per repo at a time: a new one replaces the old. Before seeding, the fixture files are checked for e-mail
+addresses at real domains (fixtures are made up: example.com and the like). It lives under ~/.ks-run/sandboxes.
+
+A live preview is the person's own running copy kept in step with their code: `preview start` brings the app up as
+`up` does, then runs Compose's own watcher (`docker compose watch`, from the compose file's `develop.watch` rules) in
+the background, and says which address to open beside the code. It returns at once; the watcher's log is
+~/.ks-run/previews/<project>/watch.log. `preview stop` ends the watcher and leaves the app running; `down` ends it too.
+The rules are the repo's: ks-run never invents them, and names the services that have none.
+
+Every command takes `--file <compose file>` (else the repo's own: compose.yaml, compose.yml, docker-compose.yml
+or docker-compose.yaml at the top, or in deploy/docker, docker, deploy or .devcontainer) and `--root <repo>`
+(else the git repo this is run in). `up` builds the images, starts the containers and waits until each is running
+and healthy (Compose's --wait), then says what is where: the app's addresses, the database's host, port, name and
+user, and each container's state. When a container fails it says which and why: the last lines of its log, so the
+cause can be fixed without reading everything. A one-off container that finished (a migration) counts as done.
+
+Every command ends with one `KS-RUN-RESULT {json}` line (with --json, only that JSON): the skill reads it.
+Passwords are never printed: the database line says where the password is set. Nothing is sent anywhere.
+Standard library only; needs Docker with Compose v2 (`docker compose`), as Docker Desktop ships it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+COMPOSE_NAMES = ("compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml")
+SEARCH_DIRS = ("", "deploy/docker", "docker", "deploy", ".devcontainer")
+LOG_LINES = 40  # a failing container's log: enough to see the error, not the whole run
+MAX_FAILED_LOGS = 3
+
+# the images a service is a database, cache, search or queue for (matched against its image's name)
+STORES = (
+    (re.compile(r"(^|/)(postgres|postgis|timescale)"), "PostgreSQL"),
+    (re.compile(r"(^|/)(mysql)"), "MySQL"),
+    (re.compile(r"(^|/)(mariadb)"), "MariaDB"),
+    (re.compile(r"(^|/)(mongo)"), "MongoDB"),
+    (re.compile(r"(mssql|sql-server|sqlserver|azure-sql-edge)"), "SQL Server"),
+    (re.compile(r"(^|/)(redis|valkey)"), "Redis"),
+    (re.compile(r"(^|/)(elasticsearch|opensearch)"), "Search"),
+    (re.compile(r"(^|/)(rabbitmq)"), "RabbitMQ"),
+    (re.compile(r"(kafka|redpanda)"), "Kafka"),
+)
+# the environment that names a database and its user, per engine; passwords are never read out
+DB_NAME = ("POSTGRES_DB", "MYSQL_DATABASE", "MARIADB_DATABASE", "MONGO_INITDB_DATABASE")
+DB_USER = ("POSTGRES_USER", "MYSQL_USER", "MARIADB_USER", "MONGO_INITDB_ROOT_USERNAME")
+DB_PASSWORD = ("POSTGRES_PASSWORD", "MYSQL_PASSWORD", "MYSQL_ROOT_PASSWORD", "MARIADB_PASSWORD",
+               "MARIADB_ROOT_PASSWORD", "MONGO_INITDB_ROOT_PASSWORD", "MSSQL_SA_PASSWORD", "SA_PASSWORD")  # fmt: skip
+DEFAULT_USER = {"PostgreSQL": "postgres", "MySQL": "root", "MariaDB": "root", "SQL Server": "sa"}
+
+
+class Stop(Exception):
+    """The command can't go ahead; the message says why and what to do, for the person."""
+
+
+# ---- running docker ---------------------------------------------------------------------------------------------
+def run(args: list[str], timeout: int = 120) -> subprocess.CompletedProcess[str]:
+    """A docker command, its output captured (never shown as it runs: the report says what matters)."""
+    try:
+        return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+    except FileNotFoundError as e:
+        raise Stop("Docker isn't installed on this computer (no `docker` command).") from e
+    except subprocess.TimeoutExpired as e:
+        raise Stop(f"`{' '.join(args[:4])}…` didn't finish in {timeout} seconds.") from e
+
+
+class Compose:
+    """`docker compose` for one compose file, under a stable project name (the repo folder's)."""
+
+    def __init__(self, root: Path, file: Path, project: str | None = None, profiles: tuple[str, ...] = (),
+                 label: str | None = None, env: bool = True):  # fmt: skip
+        self.root, self.file, self.profiles, self.label = root, file, profiles, label
+        self.project = project or slug(root.name)
+        # Compose reads the .env beside the compose file; a repo that keeps it at the top (a compose file in
+        # deploy/docker, run from the top as its README says) gets that one
+        here, top = file.parent / ".env", root / ".env"
+        self.env_file = None if not env or here.is_file() or not top.is_file() else top
+
+    def argv(self, *args: str) -> list[str]:
+        """The command line `__call__` runs (the live preview's watcher is started from it, detached)."""
+        env = ["--env-file", str(self.env_file)] if self.env_file else []
+        profiles = [x for p in self.profiles for x in ("--profile", p)]
+        return ["docker", "compose", "-f", str(self.file), *env, "-p", self.project, *profiles, *args]
+
+    def __call__(self, *args: str, timeout: int = 120) -> subprocess.CompletedProcess[str]:
+        return run(self.argv(*args), timeout)
+
+    def config(self) -> dict[str, Any]:
+        r = self("config", "--format", "json")
+        if r.returncode != 0:
+            raise Stop(f"{self.rel} isn't a valid compose file:\n{tail(r.stderr, 15)}")
+        return json.loads(r.stdout or "{}")
+
+    def ps(self) -> list[dict[str, Any]]:
+        r = self("ps", "--all", "--format", "json")
+        if r.returncode != 0:
+            raise Stop(f"Couldn't list the containers:\n{tail(r.stderr, 15)}")
+        return parse_ps(r.stdout)
+
+    @property
+    def rel(self) -> str:
+        if self.label:
+            return self.label
+        try:
+            return self.file.relative_to(self.root).as_posix()
+        except ValueError:
+            return str(self.file)
+
+
+def slug(name: str) -> str:
+    """A Compose project name from a folder's: lower case letters, digits, - and _ only."""
+    return re.sub(r"[^a-z0-9_-]", "", name.lower()) or "app"
+
+
+def parse_ps(out: str) -> list[dict[str, Any]]:
+    """`docker compose ps --format json`: a JSON array (Compose up to 2.20) or one object a line (later)."""
+    out = out.strip()
+    if not out:
+        return []
+    if out.startswith("["):
+        return json.loads(out)
+    return [json.loads(line) for line in out.splitlines() if line.strip().startswith("{")]
+
+
+PROGRESS = re.compile(
+    r"^\s*(Container|Network|Volume|Image)\s+\S+\s+(Creating|Created|Starting|Started|Waiting|Healthy|Running|"
+    r"Recreate|Recreated|Stopping|Stopped|Removing|Removed|Pulling|Pulled|Built|Building)\b.*$"
+)
+
+
+def quiet(text: str) -> str:
+    """Compose's output without its progress lines (Container … Started), which say nothing about a failure."""
+    return "\n".join(x for x in (text or "").splitlines() if not PROGRESS.match(x))
+
+
+MISSING_VAR = re.compile(r"required variable (\w+) is missing a value|variable \"?(\w+)\"? is not set")
+
+
+def rel(p: Path, root: Path) -> str:
+    try:
+        return p.relative_to(root).as_posix()
+    except ValueError:
+        return str(p)
+
+
+def tail(text: str, n: int) -> str:
+    lines = [x for x in (text or "").rstrip().splitlines() if x.strip()]
+    return "\n".join(lines[-n:])
+
+
+# ---- finding the repo and its compose file ------------------------------------------------------------------------
+def repo_root(given: str | None) -> Path:
+    if given:
+        return Path(given).resolve()
+    try:
+        r = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=10)
+        if r.returncode == 0 and r.stdout.strip():
+            return Path(r.stdout.strip()).resolve()
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        pass
+    return Path.cwd().resolve()
+
+
+def candidates(root: Path) -> list[Path]:
+    """The repo's compose files where people keep them, the top level first."""
+    found = []
+    for d in SEARCH_DIRS:
+        for name in COMPOSE_NAMES:
+            p = root / d / name
+            if p.is_file():
+                found.append(p)
+    return found
+
+
+def dockerfiles(root: Path) -> list[str]:
+    skip = {"node_modules", ".git", ".venv", "venv", "dist", "build", "target", ".ks"}
+    out = []
+    for p in root.rglob("Dockerfile*"):
+        if p.is_file() and not skip.intersection(p.relative_to(root).parts) and len(out) < 20:
+            out.append(p.relative_to(root).as_posix())
+    return sorted(out)
+
+
+def compose_file(root: Path, given: str | None) -> Path:
+    if given:
+        p = (root / given).resolve() if not Path(given).is_absolute() else Path(given)
+        if not p.is_file():
+            raise Stop(f"No compose file at {given}.")
+        return p
+    found = candidates(root)
+    if not found:
+        raise Stop("This repo has no compose file yet (compose.yaml or docker-compose.yml): one has to be written first.")
+    top = [p for p in found if p.parent == root]
+    if len(top) == 1 or len(found) == 1:
+        return (top or found)[0]
+    names = ", ".join(p.relative_to(root).as_posix() for p in found)
+    raise Stop(f"This repo has more than one compose file ({names}): say which with --file.")
+
+
+# ---- what is running, and where ----------------------------------------------------------------------------------
+# the port a store listens on inside its container: what tells a database built from the project's own Dockerfile
+STORE_PORTS = {5432: "PostgreSQL", 3306: "MySQL", 27017: "MongoDB", 1433: "SQL Server", 6379: "Redis",
+               9200: "Search", 5672: "RabbitMQ", 9092: "Kafka"}  # fmt: skip
+STORE_NAMES = {"db": "Database", "database": "Database", "postgres": "PostgreSQL", "mysql": "MySQL", "mongo": "MongoDB",
+               "mongodb": "MongoDB", "redis": "Redis", "cache": "Redis", "rabbitmq": "RabbitMQ", "broker": "RabbitMQ"}  # fmt: skip
+GRACE = 60  # seconds a container still starting (or briefly unhealthy) gets after Compose stops waiting
+
+
+def store_kind(image: str, name: str = "", targets: list[int] | tuple[int, ...] = ()) -> str | None:
+    """The store a service is, from its image, else the port it listens on, else its name; None for the app."""
+    image = (image or "").lower()
+    return (
+        next((kind for pattern, kind in STORES if pattern.search(image)), None)
+        or next((STORE_PORTS[t] for t in targets if t in STORE_PORTS), None)
+        or STORE_NAMES.get(name.lower())
+    )
+
+
+def targets_of(svc: dict[str, Any]) -> list[int]:
+    """The container ports a service declares (published or only exposed)."""
+    out = []
+    for p in (svc.get("ports") or []) + [{"target": e} for e in svc.get("expose") or []]:
+        t = p.get("target") if isinstance(p, dict) else None
+        if str(t or "").split("/")[0].isdigit():
+            out.append(int(str(t).split("/")[0]))
+    return out
+
+
+def env_of(service: dict[str, Any]) -> dict[str, str]:
+    env = service.get("environment") or {}
+    if isinstance(env, list):  # ["KEY=value", …]
+        env = dict(x.split("=", 1) if "=" in x else (x, "") for x in env)
+    return {str(k): "" if v is None else str(v) for k, v in env.items()}
+
+
+def published(c: dict[str, Any]) -> list[tuple[int, int]]:
+    """(host port, container port) for each TCP port a container publishes, once each."""
+    seen: dict[int, int] = {}
+    for p in c.get("Publishers") or []:
+        host, target = p.get("PublishedPort") or 0, p.get("TargetPort") or 0
+        if host and (p.get("Protocol") or "tcp") == "tcp":
+            seen.setdefault(int(host), int(target))
+    return sorted(seen.items())
+
+
+def state_of(c: dict[str, Any]) -> str:
+    """running, healthy, starting, unhealthy, done (a one-off that finished), failed, or stopped."""
+    state, health = (c.get("State") or "").lower(), (c.get("Health") or "").lower()
+    if state == "running":
+        return health if health in ("healthy", "starting", "unhealthy") else "running"
+    if state == "exited":
+        return "done" if int(c.get("ExitCode") or 0) == 0 else "failed"
+    if state in ("restarting", "dead"):
+        return "failed"
+    return state or "stopped"
+
+
+def jobs_of(services: dict[str, Any]) -> set[str]:
+    """The services another one waits on to finish (`condition: service_completed_successfully`): one-off jobs such
+    as a migration or a seed, whatever image they run and whether they passed, failed or never started."""
+    out: set[str] = set()
+    for svc in services.values():
+        deps = svc.get("depends_on") or {}
+        if isinstance(deps, dict):  # `compose config` gives the long form; a raw short list names no condition
+            out |= {n for n, d in deps.items() if isinstance(d, dict) and d.get("condition") == "service_completed_successfully"}
+    return out
+
+
+def report(compose: Compose) -> dict[str, Any]:
+    """Every service: its state, what it is (app, job, or the database it is), and where to reach it."""
+    services = (compose.config().get("services") or {})
+    running = {c.get("Service"): c for c in compose.ps()}
+    jobs = jobs_of(services)
+    out: list[dict[str, Any]] = []
+    for name, svc in services.items():
+        c = running.get(name)
+        state = state_of(c) if c else "not started"
+        # a one-off (a migration, a seed) is a job, even on a database's image: one that finished, since stores keep
+        # running, and one another service waits on to complete, whether it passed, failed or never started
+        job = state == "done" or name in jobs
+        kind = None if job else store_kind(svc.get("image") or (c or {}).get("Image") or "", name, targets_of(svc))
+        row: dict[str, Any] = {"service": name, "state": state, "kind": kind or ("job" if job else "app")}
+        if c and c.get("Name"):
+            row["container"] = c["Name"]
+        ports = published(c) if c else []
+        if kind:
+            env = env_of(svc)
+            row["database"] = {
+                "engine": kind,
+                "host": "localhost",
+                "port": ports[0][0] if ports else None,
+                "name": next((env[k] for k in DB_NAME if env.get(k)), None),
+                "user": next((env[k] for k in DB_USER if env.get(k)), DEFAULT_USER.get(kind)),
+                # where the password is set, never what it is
+                "password_in": next((f"{k} in {compose.rel} or its .env" for k in DB_PASSWORD if k in env), None),
+            }
+        else:
+            row["urls"] = [f"{'https' if target == 443 else 'http'}://localhost:{host}" for host, target in ports]
+        if c and c.get("ExitCode") not in (None, 0) and row["state"] == "failed":
+            row["exit_code"] = c.get("ExitCode")
+        out.append(row)
+    ok = bool(out) and all(r["state"] in ("running", "healthy", "done") for r in out)
+    return {"ok": ok, "compose_file": compose.rel, "project": compose.project, "services": out}
+
+
+def with_logs(compose: Compose, result: dict[str, Any]) -> dict[str, Any]:
+    """The last lines of each failing container's log, so the cause shows without reading everything."""
+    bad = [r for r in result["services"] if r["state"] in ("failed", "unhealthy", "starting", "not started", "stopped")]
+    for r in bad[:MAX_FAILED_LOGS]:
+        if r["state"] in ("unhealthy", "starting") and r.get("container"):
+            # its health check's own last answer says more than the log of a process that runs fine
+            h = run(["docker", "inspect", "--format", "{{json .State.Health}}", r["container"]], timeout=30)
+            try:
+                checks = (json.loads(h.stdout or "null") or {}).get("Log") or []
+                r["health_check"] = tail((checks[-1].get("Output") or "") if checks else "", 5) or None
+            except ValueError:
+                pass
+        logs = compose("logs", "--no-color", "--no-log-prefix", "--tail", str(LOG_LINES), r["service"])
+        r["log_tail"] = tail(logs.stdout + logs.stderr, LOG_LINES)
+    return result
+
+
+# ---- the commands ---------------------------------------------------------------------------------------------------
+def doctor(root: Path, file: str | None) -> dict[str, Any]:
+    checks: list[dict[str, Any]] = []
+
+    def check(name: str, ok: bool, detail: str, fix: str = "") -> bool:
+        checks.append({"check": name, "ok": ok, "detail": detail, **({"fix": fix} if fix and not ok else {})})
+        return ok
+
+    result: dict[str, Any] = {"ok": False, "root": str(root), "checks": checks}
+    if not check("docker", bool(shutil.which("docker")), "the docker command",
+                 "Install Docker Desktop (through Intune on a K-Square laptop, or docker.com), then open it once."):  # fmt: skip
+        return result
+    info = run(["docker", "info", "--format", "{{.ServerVersion}}"], timeout=30)
+    if not check("engine", info.returncode == 0, f"Docker engine {info.stdout.strip()}" if info.returncode == 0 else "not running",
+                 "Start Docker Desktop and wait until it says it is running, then try again."):  # fmt: skip
+        return result
+    version = run(["docker", "compose", "version", "--short"], timeout=30)
+    if not check("compose", version.returncode == 0, f"Docker Compose {version.stdout.strip()}" if version.returncode == 0 else "missing",
+                 "Docker Compose v2 is missing: update Docker Desktop, or ask IT for Compose (it is meant to come with Docker on every laptop)."):  # fmt: skip
+        return result
+    result["dockerfiles"] = dockerfiles(root)
+    try:
+        f = compose_file(root, file)
+    except Stop as e:
+        result["candidates"] = [p.relative_to(root).as_posix() for p in candidates(root)]
+        check("compose_file", False, str(e), "Write the repo's Docker set-up (the run-app skill does it once), or pass --file.")
+        return result
+    compose = Compose(root, f)
+    check("compose_file", True, compose.rel)
+    result["compose_file"] = compose.rel
+    try:
+        config = compose.config()
+    except Stop as e:
+        missing = sorted({a or b for a, b in MISSING_VAR.findall(str(e))})
+        if missing:
+            # the compose file wants settings from an .env file that isn't there: say which, and where the example is
+            env = f.parent / ".env"
+            example = next((x for x in (f.parent / ".env.example", f.parent / ".env.sample", root / ".env.example") if x.is_file()), None)
+            result["missing_env"] = {"vars": missing, "env_file": rel(env, root), "example": rel(example, root) if example else None}
+            check("settings", False, f"needs {', '.join(missing)}",
+                  f"Set {'it' if len(missing) == 1 else 'them'} in {rel(env, root)}"
+                  + (f" (copy {rel(example, root)} and fill it in)" if example else "") + "; .env stays on this computer.")  # fmt: skip
+        else:
+            check("compose_valid", False, str(e), "Fix the compose file.")
+        return result
+    check("compose_valid", True, f"{len(config.get('services') or {})} services")
+    # a port something else on this computer already holds; this app's own running containers don't count
+    mine = {h for c in (compose.ps() or []) for h, _ in published(c)}
+    taken = []
+    for svc in (config.get("services") or {}).values():
+        for p in svc.get("ports") or []:
+            host = int(p.get("published") or 0) if isinstance(p, dict) else 0
+            if host and host not in mine and in_use(host):
+                taken.append(host)
+    check("ports", not taken, "the ports are free" if not taken else f"in use already: {', '.join(map(str, sorted(set(taken))))}",
+          "Stop what is using them (another app's containers: `docker ps`), or change the published port.")  # fmt: skip
+    result["ok"] = all(c["ok"] for c in checks)
+    return result
+
+
+def in_use(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.3)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def up(root: Path, file: str | None, build: bool, timeout: int, services: list[str]) -> dict[str, Any]:
+    ready = doctor(root, file)
+    if not ready["ok"]:
+        failing = next(c for c in ready["checks"] if not c["ok"])
+        if failing["check"] != "ports":  # a busy port fails the start itself, with Docker's own message
+            raise Stop(f"{failing['detail']}. {failing.get('fix', '')}".strip())
+    return start(Compose(root, compose_file(root, file)), build, timeout, services)
+
+
+def start(compose: Compose, build: bool, timeout: int, services: list[str]) -> dict[str, Any]:
+    """Build and start the containers, wait for them, and report: failing ones come back with their reason."""
+    args = ["up", "--detach", *(["--build"] if build else []), "--wait", "--wait-timeout", str(timeout), *services]
+    r = compose(*args, timeout=timeout + 900)  # the build itself may take a while the first time
+    if r.returncode != 0 and "unknown flag: --wait" in (r.stderr or ""):  # Compose before 2.17
+        r = compose(*[a for a in args if a not in ("--wait", "--wait-timeout", str(timeout))], timeout=timeout + 900)
+    # every container's own state decides, not Compose's exit code: `--wait` fails when a one-off container (a
+    # migration) exits, even when it finished well
+    result = report(compose)
+    deadline = time.monotonic() + min(GRACE, timeout)
+    while not result["ok"] and time.monotonic() < deadline and settling(result):
+        time.sleep(5)
+        result = report(compose)
+    if not result["ok"]:
+        result = with_logs(compose, result)
+        result["error"] = tail(quiet(r.stderr or r.stdout), 20) or "a container didn't start"
+    return result
+
+
+def settling(result: dict[str, Any]) -> bool:
+    """Containers still coming up (starting, or unhealthy and running), and none that stopped with an error."""
+    states = {r["state"] for r in result["services"]}
+    return bool(states & {"starting", "unhealthy"}) and not states & {"failed", "not started", "stopped"}
+
+
+def status(root: Path, file: str | None) -> dict[str, Any]:
+    return status_of(Compose(root, compose_file(root, file)))
+
+
+def status_of(compose: Compose) -> dict[str, Any]:
+    result = report(compose)
+    return with_logs(compose, result) if not result["ok"] and any(s["state"] != "not started" for s in result["services"]) else result
+
+
+def logs(root: Path, file: str | None, service: str, lines: int) -> dict[str, Any]:
+    return logs_of(Compose(root, compose_file(root, file)), service, lines)
+
+
+def logs_of(compose: Compose, service: str, lines: int) -> dict[str, Any]:
+    r = compose("logs", "--no-color", "--tail", str(lines), service)
+    if r.returncode != 0:
+        raise Stop(tail(r.stderr, 10) or f"No logs for {service}.")
+    return {"ok": True, "service": service, "log": tail(r.stdout + r.stderr, lines)}
+
+
+def down(root: Path, file: str | None, volumes: bool) -> dict[str, Any]:
+    compose = Compose(root, compose_file(root, file))
+    stopped = preview_stop(root)  # the watcher first: it would otherwise find its containers gone
+    if not stopped["ok"]:
+        raise Stop(stopped["error"])
+    watching = bool(stopped["preview"].get("stopped"))
+    r = compose("down", *(["--volumes"] if volumes else []), timeout=300)
+    if r.returncode != 0:
+        raise Stop(tail(r.stderr, 10))
+    return {"ok": True, "compose_file": compose.rel, "stopped": True, "data_deleted": volumes, **({"preview_stopped": True} if watching else {})}
+
+
+# ---- the sandbox: a throwaway copy beside the person's own -----------------------------------------------------------
+# where a database keeps its data inside its container: a bind mount there would share the person's own data
+DATA_DIRS = ("/var/lib/postgresql/data", "/var/lib/postgresql", "/var/lib/mysql", "/data/db", "/data", "/var/opt/mssql",
+             "/usr/share/elasticsearch/data", "/usr/share/opensearch/data", "/var/lib/rabbitmq", "/bitnami")  # fmt: skip
+SEED_PROFILE = "seed"
+SKIP_DIRS = {"node_modules", ".git", ".venv", "venv", "dist", "build", "target", ".ks", "vendor", "__pycache__"}
+FIXTURE_DIRS = {"seed", "seeds", "seeders", "seed-data", "seed_data", "fixtures"}
+FIXTURE_EXT = {".sql", ".json", ".csv", ".tsv", ".yaml", ".yml", ".xml", ".txt", ".js", ".ts", ".py", ".rb", ".java", ".cs", ".php"}
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@((?:[A-Za-z0-9-]+\.)+([A-Za-z]{2,}))\b")
+# domains kept for examples and tests (RFC 2606, RFC 6761), and file names that look like addresses (logo@2x.png)
+RESERVED = re.compile(r"(^|\.)(example\.(com|org|net)|example|test|invalid|localhost|local)$", re.IGNORECASE)
+NOT_A_TLD = {"png", "jpg", "jpeg", "gif", "svg", "webp", "ico", "js", "ts", "css", "map", "json"}
+
+
+def git(root: Path, *args: str, timeout: int = 120) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=timeout, check=False)  # fmt: skip
+    except FileNotFoundError as e:
+        raise Stop("git isn't installed on this computer.") from e
+    except subprocess.TimeoutExpired as e:
+        raise Stop(f"`git {' '.join(args[:2])}` didn't finish in {timeout} seconds (the network?).") from e
+
+
+def sandbox_home(root: Path) -> tuple[Path, str]:
+    """The sandbox's folder and its Compose project name: one per repo on this computer."""
+    tag = hashlib.sha1(str(root).encode()).hexdigest()[:6]
+    project = f"{slug(root.name)}-sandbox-{tag}"
+    base = Path(os.environ.get("KS_RUN_HOME") or Path.home() / ".ks-run")
+    return base / "sandboxes" / project, project
+
+
+def free_port(wanted: int, taken: set[int]) -> int:
+    """`wanted` + 10000 when that is free (easy to read beside the original), else any free port; never one
+    already given to another of the sandbox's ports."""
+    port = wanted + 10000 if wanted else 0
+    if not (port and port <= 65535 and port not in taken and not in_use(port)):
+        port = 0
+        while not port or port in taken:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.bind(("127.0.0.1", 0))
+                port = int(s.getsockname()[1])
+    taken.add(port)
+    return port
+
+
+def cpu_cap() -> int:
+    """Each sandbox container may use half the computer's processors: the laptop stays usable meanwhile."""
+    return max(1, (os.cpu_count() or 2) // 2)
+
+
+def sandbox_config(config: dict[str, Any], project: str, cpus: int) -> dict[str, Any]:
+    """The repo's resolved compose config, made to run beside the person's own copy without touching it.
+
+    Its own ports (free ones), no fixed container names, images named after the sandbox (a `build` service's
+    `image:` would otherwise overwrite the person's), its own volumes and networks (the resolved config names
+    them after the person's project; external ones are the person's too), database data that a bind mount would
+    share moved to a fresh volume (on a database's service only), every service active (profiles were chosen when the config was read), and a
+    processor cap on each container."""
+    cfg = json.loads(json.dumps(config))
+    cfg["name"] = project
+    volumes: dict[str, Any] = cfg.get("volumes") or {}
+    for key, vol in list(volumes.items()):
+        volumes[key] = {k: v for k, v in (vol or {}).items() if k not in ("external", "name")} | {"name": f"{project}_{key}"}
+    networks: dict[str, Any] = cfg.get("networks") or {}
+    for key, net in list(networks.items()):
+        networks[key] = {k: v for k, v in (net or {}).items() if k not in ("external", "name")} | {"name": f"{project}_{key}"}
+    taken: set[int] = set()
+    for name, svc in (cfg.get("services") or {}).items():
+        svc.pop("container_name", None)
+        svc.pop("profiles", None)
+        if svc.get("build"):
+            svc.pop("image", None)  # Compose names it <project>-<service>; `down --rmi local` removes it
+        for p in svc.get("ports") or []:
+            if isinstance(p, dict) and p.get("published"):
+                published = str(p["published"])
+                p["published"] = str(free_port(int(published) if published.isdigit() else 0, taken))
+                p.pop("host_ip", None)
+        store = store_kind(svc.get("image") or "", name, targets_of(svc))
+        for m in svc.get("volumes") or []:
+            if store and isinstance(m, dict) and m.get("type") == "bind" and str(m.get("target", "")).rstrip("/") in DATA_DIRS:
+                key = f"data-{name}"
+                m.update({"type": "volume", "source": key})
+                m.pop("bind", None)
+                volumes[key] = {"name": f"{project}_{key}"}
+        limits = ((svc.get("deploy") or {}).get("resources") or {}).get("limits") or {}
+        if not svc.get("cpus") and not limits.get("cpus"):
+            svc["cpus"] = cpus
+    if volumes:
+        cfg["volumes"] = volumes
+    return cfg
+
+
+def fixture_files(root: Path) -> list[Path]:
+    """The files a seed loads: under a seed or fixtures folder, or named seed…, in the languages seeds are kept in."""
+    out: list[Path] = []
+    for here, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]  # never walked into: node_modules alone can be huge
+        parts = Path(here).relative_to(root).parts
+        in_fixtures = bool(FIXTURE_DIRS.intersection(x.lower() for x in parts))
+        for name in files:
+            p = Path(here) / name
+            if (in_fixtures or name.lower().startswith("seed")) and p.suffix.lower() in FIXTURE_EXT and p.stat().st_size < 2_000_000:
+                out.append(p)
+                if len(out) >= 500:
+                    return out
+    return out
+
+
+def real_looking(root: Path) -> list[dict[str, Any]]:
+    """E-mail addresses at real domains in the fixtures: where each is, and its domain (never the address)."""
+    found = []
+    for p in fixture_files(root):
+        for n, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            for m in EMAIL.finditer(line):
+                domain, tld = m.group(1).lower(), m.group(2).lower()
+                if not RESERVED.search(domain) and tld not in NOT_A_TLD:
+                    found.append({"file": rel(p, root), "line": n, "domain": domain})
+    return found[:20]
+
+
+def checkout(root: Path, home: Path, ref: str | None, pr: int | None) -> tuple[Path, str, str]:
+    """A worktree of a pull request or a branch (fetched first, so a branch only a teammate has is found)."""
+    if pr is not None:
+        r = git(root, "fetch", "--quiet", "origin", f"pull/{pr}/head")
+        if r.returncode != 0:
+            raise Stop(f"Couldn't fetch pull request {pr} from origin: {tail(r.stderr, 3)}")
+        target, label = "FETCH_HEAD", f"pull request {pr}"
+    else:
+        # a teammate's branch: origin's copy; the person's own branch with commits not pushed yet: theirs
+        fetched = git(root, "fetch", "--quiet", "origin", str(ref)).returncode == 0
+        local = git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").returncode == 0
+        ahead = local and fetched and git(root, "merge-base", "--is-ancestor", "FETCH_HEAD", str(ref)).returncode == 0
+        target, label = ("FETCH_HEAD" if fetched and not ahead else str(ref)), f"{ref}"
+    sha = git(root, "rev-parse", "--verify", f"{target}^{{commit}}")
+    if sha.returncode != 0:
+        raise Stop(f"No branch, tag or commit called {ref!r} here or on origin.")
+    tree = home / "src"
+    r = git(root, "worktree", "add", "--force", "--detach", str(tree), sha.stdout.strip(), timeout=300)
+    if r.returncode != 0:
+        raise Stop(f"Couldn't check out {label}: {tail(r.stderr, 3)}")
+    return tree, sha.stdout.strip(), label
+
+
+def copy_settings(root: Path, tree: Path, file: Path) -> None:
+    """The person's local settings (.env, never committed) at the same places in the checked-out copy."""
+    places = {Path(".env")}
+    try:
+        places.add(file.parent.relative_to(tree) / ".env")
+    except ValueError:
+        pass
+    for place in places:
+        src, dst = root / place, tree / place
+        if src.is_file() and not dst.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+
+
+def sandbox_state(root: Path) -> dict[str, Any] | None:
+    home, _ = sandbox_home(root)
+    try:
+        return json.loads((home / "sandbox.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def sandbox_compose(state: dict[str, Any]) -> Compose:
+    src = Path(state["src"])
+    return Compose(src, Path(state["compose"]), project=state["project"], label=state["compose_file"], env=False)
+
+
+def sandbox_up(root: Path, file: str | None, ref: str | None, pr: int | None, build: bool, timeout: int) -> dict[str, Any]:
+    home, project = sandbox_home(root)
+    replaced = sandbox_state(root)
+    if replaced or home.exists():
+        sandbox_down(root)  # one at a time: a new sandbox replaces the old one, data and all
+    home.mkdir(parents=True, exist_ok=True)
+    try:
+        if ref or pr is not None:
+            src, sha, source = checkout(root, home, ref, pr)
+            given = compose_file(src, file)
+            copy_settings(root, src, given)
+        else:
+            src, source = root, "this working copy"
+            sha = git(root, "rev-parse", "HEAD").stdout.strip()
+            given = compose_file(src, file)
+        ready = doctor(src, file)
+        failing = next((c for c in ready["checks"] if not c["ok"] and c["check"] != "ports"), None)
+        if failing:  # the sandbox's own ports are chosen free: the person's running copy holding theirs is fine
+            raise Stop(f"{failing['detail']}. {failing.get('fix', '')}".strip())
+        problems = real_looking(src)
+        if problems:
+            where = "; ".join(f"{p['file']}:{p['line']} ({p['domain']})" for p in problems[:5])
+            raise Stop(f"The fixtures hold e-mail addresses at real domains, so nothing was seeded: {where}"
+                       f"{' and more' if len(problems) > 5 else ''}. Fixtures are made up: use example.com addresses.")  # fmt: skip
+        base = Compose(src, given, profiles=(SEED_PROFILE,))
+        cfg = sandbox_config(base.config(), project, cpu_cap())
+        target = home / "compose.json"
+        target.write_text(json.dumps(cfg, indent=1))  # holds the resolved settings: readable by this person only
+        target.chmod(0o600)
+        state = {"project": project, "source": source, "ref": ref, "pr": pr, "commit": sha, "root": str(root),
+                 "src": str(src), "worktree": src != root, "compose": str(target), "compose_file": base.rel,
+                 "started": datetime.datetime.now().isoformat(timespec="seconds")}  # fmt: skip
+        (home / "sandbox.json").write_text(json.dumps(state, indent=1))
+    except Stop:
+        sandbox_down(root)
+        raise
+    result = start(sandbox_compose(state), build, timeout, [])
+    seeds = [r for r in result["services"] if "seed" in r["service"].lower()]
+    result["sandbox"] = {
+        "source": source, "commit": sha[:12], "project": project, "cpus_each": cpu_cap(),
+        "seeded": bool(seeds) and all(r["state"] == "done" for r in seeds), "seed_service": bool(seeds),
+        "replaced": (replaced or {}).get("source"),
+    }  # fmt: skip
+    return result
+
+
+def sandbox_status(root: Path) -> dict[str, Any]:
+    state = sandbox_state(root)
+    if not state:
+        return {"ok": False, "error": "No sandbox for this repo: start one with `ks-run sandbox up`."}
+    result = status_of(sandbox_compose(state))
+    result["sandbox"] = {"source": state["source"], "commit": state["commit"][:12], "project": state["project"], "started": state["started"]}
+    return result
+
+
+def sandbox_logs(root: Path, service: str, lines: int) -> dict[str, Any]:
+    state = sandbox_state(root)
+    if not state:
+        raise Stop("No sandbox for this repo.")
+    return logs_of(sandbox_compose(state), service, lines)
+
+
+def sandbox_down(root: Path) -> dict[str, Any]:
+    """Stop it and delete everything it made: containers, volumes (its database), its images, its checkout."""
+    home, project = sandbox_home(root)
+    state = sandbox_state(root)
+    if state and Path(state["compose"]).is_file():
+        sandbox_compose(state)("down", "--volumes", "--remove-orphans", "--rmi", "local", timeout=300)
+    else:  # the file is gone (or never written): Compose finds the containers by the project's name
+        run(["docker", "compose", "-p", project, "down", "--volumes", "--remove-orphans"], timeout=300)
+    if state and state.get("worktree"):
+        git(root, "worktree", "remove", "--force", state["src"])
+    git(root, "worktree", "prune")
+    shutil.rmtree(home, ignore_errors=True)
+    return {"ok": True, "sandbox_removed": bool(state), "source": (state or {}).get("source")}
+
+
+# ---- the live preview: the person's own copy, kept in step with their code ------------------------------------------
+PAGE_NAMES = re.compile(r"web|ui|front|client|portal|site|app|spa", re.IGNORECASE)  # services people open, not call
+SETTLE = 3  # seconds a new watcher gets to fail (a bad rule, a path not shared) before it counts as watching
+RUN_APP_FIX = "Ask Claude to add them (the run-app skill writes develop.watch rules once, for this stack), then start the preview again."
+
+
+def preview_home(root: Path) -> Path:
+    """The preview's folder (its state and the watcher's log): one per repo on this computer, beside the sandbox's."""
+    tag = hashlib.sha1(str(root).encode()).hexdigest()[:6]
+    base = Path(os.environ.get("KS_RUN_HOME") or Path.home() / ".ks-run")
+    return base / "previews" / f"{slug(root.name)}-{tag}"
+
+
+def preview_state(root: Path) -> dict[str, Any] | None:
+    """The running preview's record, or None: a damaged file counts as none (and is never a traceback)."""
+    try:
+        state = json.loads((preview_home(root) / "preview.json").read_text())
+    except (OSError, ValueError):
+        return None
+    ok = isinstance(state, dict) and isinstance(state.get("pid"), int) and isinstance(state.get("log"), str)
+    return state if ok else None
+
+
+def clear_preview(root: Path) -> None:
+    (preview_home(root) / "preview.json").unlink(missing_ok=True)  # the log stays: it says why a watcher stopped
+
+
+def watch_rules(config: dict[str, Any], jobs: set[str] | frozenset[str] = frozenset()) -> tuple[list[str], list[str]]:
+    """The app services with `develop.watch` rules, and those built from this repo without them. Databases, the
+    one-offs that finished (`jobs`: a migration, a seed) and rule-less services from someone else's image (a mail
+    catcher: no code here to watch) are in neither."""
+    watched: list[str] = []
+    unwatched: list[str] = []
+    for name, svc in (config.get("services") or {}).items():
+        if name in jobs or store_kind(svc.get("image") or "", name, targets_of(svc)):
+            continue
+        if (svc.get("develop") or {}).get("watch"):
+            watched.append(name)
+        elif svc.get("build"):
+            unwatched.append(name)
+    return watched, unwatched
+
+
+def supports_no_up(compose: Compose) -> bool:
+    """Does this Compose's `watch` take --no-up (watch the containers already running, without building and
+    starting them again)? Older ones don't: their plain `watch` ups the app again, which does no harm. One with no
+    `watch` at all (before Compose 2.22) can't preview: its config also drops `develop`, so "no rules" would mislead."""
+    r = compose("watch", "--help", timeout=30)
+    text = (r.stdout or "") + (r.stderr or "")
+    if r.returncode != 0 or "watch" not in text.lower():
+        raise Stop("This Docker Compose has no `watch` (it came in Compose 2.22): update Docker Desktop, then start the preview again.")
+    return "--no-up" in text
+
+
+def spawn(argv: list[str], log: Path) -> int:
+    """Start a command detached from this one (it outlives ks-run and its terminal), its output in `log`; its pid."""
+    log.parent.mkdir(parents=True, exist_ok=True)
+    detach: dict[str, Any] = (
+        {"creationflags": getattr(subprocess, "DETACHED_PROCESS", 0x8) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)}
+        if os.name == "nt" else {"start_new_session": True}
+    )  # fmt: skip
+    try:
+        with log.open("wb") as out:
+            proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, **detach)
+    except FileNotFoundError as e:
+        raise Stop("Docker isn't installed on this computer (no `docker` command).") from e
+    return proc.pid
+
+
+def watcher_alive(pid: int, project: str | None = None) -> bool:
+    """Is `pid` still this app's `docker compose … watch`? A pid the system gave to another program since, or to
+    another Compose command or project, doesn't count (stop would otherwise end it)."""
+    if os.name == "nt":  # no command lines in tasklist: the pid's own row, and its program is docker
+        r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True, check=False)
+        rows = [[c.strip('"') for c in line.split('","')] for line in (r.stdout or "").splitlines() if line.startswith('"')]
+        return any(len(c) > 1 and c[1] == str(pid) and c[0].lower().startswith("docker") for c in rows)
+    try:
+        if os.waitpid(pid, os.WNOHANG) != (0, 0):  # our own child that ended: collected, so no zombie answers for it
+            return False
+    except ChildProcessError:
+        pass  # not ours (the usual case: ks-run that started it has long gone)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return False  # somebody else's process
+    try:
+        r = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, check=False)
+    except FileNotFoundError:
+        return True  # no ps to ask: the pid is alive, and it is the one this preview recorded
+    words = r.stdout.split()
+    return "compose" in words and "watch" in words and (project is None or project in words)
+
+
+def kill_watcher(pid: int, project: str | None = None) -> None:
+    """End the watcher and what it started (its own process group); never a container. SIGTERM, then SIGKILL for
+    a watcher still busy in a sync or rebuild. The caller checks it is gone."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, check=False)
+        return
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        return
+    deadline = time.monotonic() + SETTLE
+    while watcher_alive(pid, project) and time.monotonic() < deadline:
+        time.sleep(0.2)
+    if watcher_alive(pid, project):
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            return
+        for _ in range(10):  # SIGKILL is not instant either
+            if not watcher_alive(pid, project):
+                return
+            time.sleep(0.1)
+
+
+def watch_info(state: dict[str, Any], **more: Any) -> dict[str, Any]:
+    info = {k: state.get(k) for k in ("watching", "unwatched", "log", "pid", "started")}
+    if info["unwatched"]:
+        info["fix"] = f"{', '.join(info['unwatched'])} {'has' if len(info['unwatched']) == 1 else 'have'} no develop.watch rules, so edits to it aren't picked up. {RUN_APP_FIX}"
+    return info | more
+
+
+def preview_start(root: Path, file: str | None, build: bool, timeout: int) -> dict[str, Any]:
+    compose = Compose(root, compose_file(root, file))
+    home = preview_home(root)
+    state = preview_state(root)
+    if state and watcher_alive(state["pid"], state.get("project")):
+        result = status_of(compose)
+        if not result["ok"]:  # the app was stopped outside ks-run: `watch --no-up` never starts it, so start it here
+            result = up(root, file, build, timeout, [])
+        result["preview"] = watch_info(state, running=True, already=True)
+        return result
+    if state:
+        clear_preview(root)  # its watcher is gone (the computer restarted, or it was killed): a new one below
+    no_up = supports_no_up(compose)  # before anything starts: a Compose with no `watch` can't preview at all
+    result = up(root, file, build, timeout, [])
+    if not result["ok"]:
+        return result  # a container failed: its log is in the result, as `up` gives it, and no watcher
+    jobs = {r["service"] for r in result["services"] if r["kind"] == "job"}
+    watched, unwatched = watch_rules(compose.config(), jobs)
+    if not watched:
+        result["ok"] = False
+        result["preview"] = watch_info({"watching": [], "unwatched": unwatched, "log": None}, running=False, already=False)
+        result["error"] = ("No service has develop.watch rules, so there is nothing to watch." if unwatched
+                           else "Nothing here is built from this repo's code, so there is nothing to watch.")  # fmt: skip
+        return result
+    log = home / "watch.log"
+    pid = spawn(compose.argv("watch", *(["--no-up"] if no_up else [])), log)
+    state = {"pid": pid, "root": str(root), "project": compose.project, "compose_file": compose.rel, "watching": watched,
+             "unwatched": unwatched, "log": str(log), "started": datetime.datetime.now().isoformat(timespec="seconds")}  # fmt: skip
+    try:
+        # saved at once, so a second start, a stop or a down meanwhile finds this watcher instead of making another
+        home.mkdir(parents=True, exist_ok=True)
+        (home / "preview.json").write_text(json.dumps(state, indent=1))
+        deadline = time.monotonic() + SETTLE
+        while time.monotonic() < deadline:
+            if not watcher_alive(pid, compose.project):
+                clear_preview(root)
+                result["ok"] = False
+                result["preview"] = watch_info({"watching": [], "unwatched": unwatched, "log": str(log)}, running=False, already=False,
+                                               log_tail=tail(log.read_text(encoding="utf-8", errors="replace") if log.is_file() else "", LOG_LINES))  # fmt: skip
+                result["error"] = "The watcher stopped as soon as it started."
+                return result
+            time.sleep(0.5)
+    except BaseException:  # Ctrl+C or an error: never leave a watcher running that nothing knows about
+        kill_watcher(pid, compose.project)
+        clear_preview(root)
+        raise
+    result["preview"] = watch_info(state, running=True, already=False)
+    return result
+
+
+def preview_status(root: Path) -> dict[str, Any]:
+    state = preview_state(root)
+    if not state:
+        return {"ok": True, "preview": {"running": False}}
+    if watcher_alive(state["pid"], state.get("project")):
+        return {"ok": True, "preview": watch_info(state, running=True)}
+    log = Path(state["log"])
+    return {"ok": False, "error": "The preview's watcher is no longer running.",
+            "preview": watch_info(state, running=False, log_tail=tail(log.read_text(encoding="utf-8", errors="replace") if log.is_file() else "", LOG_LINES))}  # fmt: skip
+
+
+def preview_stop(root: Path) -> dict[str, Any]:
+    """End the watcher. Never a container: the app keeps running. Checked: a watcher still alive afterwards is said,
+    and its record kept so stop can be tried again."""
+    state = preview_state(root)
+    if not state:
+        clear_preview(root)  # a damaged record, if any
+        return {"ok": True, "preview": {"running": False, "stopped": False}}
+    project = state.get("project")
+    alive = watcher_alive(state["pid"], project)
+    if alive:
+        kill_watcher(state["pid"], project)
+        if watcher_alive(state["pid"], project):
+            return {"ok": False, "error": f"The preview's watcher (process {state['pid']}) is still running: stop it again, or end that process.",
+                    "preview": {"running": True, "stopped": False, "watched": state.get("watching")}}  # fmt: skip
+    clear_preview(root)
+    return {"ok": True, "preview": {"running": False, "stopped": alive, "was_dead": not alive, "watched": state.get("watching")}}
+
+
+# ---- what the person reads --------------------------------------------------------------------------------------
+STATE_WORD = {"healthy": "running (healthy)", "done": "done"}
+
+
+def say_preview(command: str, result: dict[str, Any]) -> str:
+    p = result.get("preview") or {}
+    if command == "preview-stop":
+        if result.get("error"):
+            return result["error"]
+        if p.get("stopped"):
+            return f"Preview stopped ({', '.join(p.get('watched') or [])} no longer watched). The app keeps running: `ks-run down` stops it."
+        if p.get("was_dead"):
+            return "The preview had already stopped (its watcher was gone), so nothing was ended. The app keeps running."
+        return "No preview running."
+    lines: list[str] = []
+    if not p.get("running"):
+        if command == "preview-status" and not result.get("error"):
+            return "No preview running."
+        lines.append(f"  {result.get('error') or 'The preview is not running.'}")
+        if p.get("log_tail"):
+            lines.append(f"\n--- the watcher's log ({p['log']}) ---\n{p['log_tail']}")
+    else:
+        word = "Preview already running" if p.get("already") else "Preview running"
+        lines.append(f"  {word}, watching {', '.join(p['watching'])}: saved files reach the containers without a restart.")
+        lines.append(f"  Its log: {p['log']}. End it with `ks-run preview stop` (the app keeps running).")
+    if p.get("unwatched"):
+        lines.append(f"  Not watched: {p['fix']}")
+    if command == "preview-start" and p.get("watching"):
+        rows = [row for row in result.get("services") or [] if row["service"] in p["watching"] and row.get("urls")]
+        rows.sort(key=lambda row: not PAGE_NAMES.search(row["service"]))  # a web page before an API, else as listed
+        if rows:
+            lines.append(f"  Open {rows[0]['urls'][0]} beside the code (VS Code: Simple Browser: Show).")
+    return "\n".join(lines)
+
+
+def say(command: str, result: dict[str, Any]) -> str:
+    if "checks" in result:
+        lines = ["Ready to run." if result["ok"] else "Not ready yet:"]
+        for c in result["checks"]:
+            lines.append(f"  {'ok ' if c['ok'] else 'NO '} {c['check']}: {c['detail']}" + (f"\n       {c['fix']}" if c.get("fix") else ""))
+        return "\n".join(lines)
+    if command in ("logs", "sandbox-logs"):
+        return result["log"]
+    if command == "down":
+        return (("The preview's watcher was stopped first. " if result.get("preview_stopped") else "") + "Stopped."
+                + (" Its data was deleted too." if result["data_deleted"] else " Its data is kept for next time."))  # fmt: skip
+    if command in ("preview-stop", "preview-status") and "services" not in result:
+        return say_preview(command, result)
+    if command == "sandbox-down":
+        if not result["sandbox_removed"]:
+            return "No sandbox to remove."
+        return f"Sandbox of {result['source']} removed: its containers, its database, its images and its checkout. Your own copy is untouched."
+    if "services" not in result:
+        return result.get("error") or ""
+    rows = result["services"]
+    if not rows:
+        return f"Nothing in {result['compose_file']} to run."
+    running = sum(r["state"] in ("running", "healthy", "done") for r in rows)
+    head = "Ready" if running == len(rows) else "Not ready"  # the app's own state: a preview that can't watch leaves it fine
+    lines = [f"{head}: {running} of {len(rows)} containers up ({result['compose_file']})"]
+    box = result.get("sandbox")
+    if box:
+        lines[0] = f"Sandbox of {box['source']} at {box['commit'] or 'no commit'}, beside your own copy. " + lines[0]
+        if box.get("replaced"):
+            lines.append(f"  (It replaced the sandbox of {box['replaced']}: one at a time.)")
+    for r in rows:
+        if r.get("urls"):
+            lines.append(f"  App       {r['service']}: {', '.join(r['urls'])}")
+    for r in rows:
+        db = r.get("database")
+        if db:
+            where = f"localhost:{db['port']}" if db["port"] else "inside Docker only (no published port)"
+            extra = ", ".join(x for x in (f"database {db['name']}" if db["name"] else "", f"user {db['user']}" if db["user"] else "") if x)
+            pw = f"; password: {db['password_in']}" if db["password_in"] else ""
+            lines.append(f"  {db['engine']:<9} {r['service']}: {where}{', ' + extra if extra else ''}{pw}")
+    lines.append("  Containers: " + " · ".join(f"{r['service']} {STATE_WORD.get(r['state'], r['state'])}" for r in rows))
+    for r in rows:
+        if r.get("health_check"):
+            lines.append(f"\n--- {r['service']}: its health check says ---\n{r['health_check']}")
+        if r.get("log_tail"):
+            lines.append(f"\n--- {r['service']}: last lines of its log ---\n{r['log_tail']}")
+    if result.get("error") and not any(r.get("log_tail") for r in rows) and not (command == "preview-start" and result.get("preview")):
+        lines.append(f"\n{result['error']}")
+    if result["ok"] and command == "up":
+        lines.append("Stop it with `ks-run down`; a container's log with `ks-run logs <service>`.")
+    if command.startswith("preview-") and result.get("preview"):
+        lines += say_preview(command, result).splitlines()
+    if box and command == "sandbox-up":
+        if box["seeded"]:
+            lines.append("  Data: fresh database, seeded from the repo's fixtures.")
+        elif box["seed_service"]:
+            lines.append("  Data: the seed didn't finish (see its log above).")
+        else:
+            lines.append("  Data: fresh database, migrated, no fixtures (the repo has no seed service).")
+        lines.append(f"  Each container may use {box['cpus_each']} processor(s). Remove it all with `ks-run sandbox down`.")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="ks-run", description="An app repo's containers on this computer, in one command.")
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--root", help="the app repo (default: the git repo this is run in)")
+    common.add_argument("--file", help="the compose file (default: the repo's own)")
+    common.add_argument("--json", action="store_true", help="print only the result as JSON")
+    sub = ap.add_subparsers(dest="command", required=True)
+    sub.add_parser("doctor", parents=[common], help="is Docker ready, and does the repo have a compose file?")
+    p = sub.add_parser("up", parents=[common], help="build, start and wait until every container is up")
+    p.add_argument("--no-build", action="store_true", help="use the images already built")
+    p.add_argument("--timeout", type=int, default=300, help="seconds to wait for the containers to be healthy")
+    p.add_argument("services", nargs="*", help="only these services (and what they depend on)")
+    sub.add_parser("status", parents=[common], help="what is running now, and where")
+    p = sub.add_parser("logs", parents=[common], help="a container's log")
+    p.add_argument("service")
+    p.add_argument("--lines", type=int, default=100)
+    p = sub.add_parser("down", parents=[common], help="stop the containers")
+    p.add_argument("--volumes", action="store_true", help="also delete their data (the database's too)")
+    p = sub.add_parser("sandbox", parents=[common], help="a throwaway copy beside yours: up, status, logs, down")
+    p.add_argument("action", choices=("up", "status", "logs", "down"))
+    p.add_argument("service", nargs="?", help="for logs: the service")
+    which = p.add_mutually_exclusive_group()
+    which.add_argument("--ref", help="a branch, tag or commit (default: this working copy, uncommitted changes too)")
+    which.add_argument("--pr", type=int, help="a pull request's number")
+    p.add_argument("--no-build", action="store_true", help="use the images already built")
+    p.add_argument("--timeout", type=int, default=300, help="seconds to wait for the containers to be healthy")
+    p.add_argument("--lines", type=int, default=100)
+    p = sub.add_parser("preview", parents=[common], help="the app kept in step with your code as you save: start, status, stop")
+    p.add_argument("action", choices=("start", "status", "stop"))
+    p.add_argument("--no-build", action="store_true", help="use the images already built")
+    p.add_argument("--timeout", type=int, default=300, help="seconds to wait for the containers to be healthy")
+    a = ap.parse_args(argv)
+    root = repo_root(a.root)
+    try:
+        if a.command == "doctor":
+            result = doctor(root, a.file)
+        elif a.command == "up":
+            result = up(root, a.file, not a.no_build, a.timeout, a.services)
+        elif a.command == "status":
+            result = status(root, a.file)
+        elif a.command == "logs":
+            result = logs(root, a.file, a.service, a.lines)
+        elif a.command == "down":
+            result = down(root, a.file, a.volumes)
+        elif a.command == "preview":
+            if a.action == "start":
+                result = preview_start(root, a.file, not a.no_build, a.timeout)
+            elif a.action == "status":
+                result = preview_status(root)
+            else:
+                result = preview_stop(root)
+        elif a.action == "up":
+            result = sandbox_up(root, a.file, a.ref, a.pr, not a.no_build, a.timeout)
+        elif a.action == "status":
+            result = sandbox_status(root)
+        elif a.action == "logs":
+            if not a.service:
+                raise Stop("Say which service: `ks-run sandbox logs <service>`.")
+            result = sandbox_logs(root, a.service, a.lines)
+        else:
+            result = sandbox_down(root)
+    except Stop as e:
+        result = {"ok": False, "error": str(e)}
+        if not a.json:
+            print(str(e))
+    else:
+        if not a.json:
+            print(say(f"{a.command}-{a.action}" if a.command in ("sandbox", "preview") else a.command, result))
+    print(json.dumps(result) if a.json else f"KS-RUN-RESULT {json.dumps(result)}")
+    return 0 if result.get("ok") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

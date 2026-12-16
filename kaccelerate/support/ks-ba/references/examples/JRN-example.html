@@ -1,0 +1,85 @@
+<!--
+---
+id: JRN-004
+type: journey
+title: Renew a loan online (to-be)
+owner: ba
+status: current
+state: to-be
+actor: PER-001
+derived_from:
+  - { id: REQ-021, version: 6f7a8b9c0d1e }
+  - { id: JRN-003, version: 2b3c4d5e6f70 }
+---
+-->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JRN-004 · Renew a loan online (to-be)</title>
+<!-- SYNTHETIC EXAMPLE (fictional public library). House style for journeys: copy the structure and class names, not the content. The CSS is ks-pages.css, linked, never copied in. -->
+<link rel="stylesheet" href="../_shared/ks-pages.css">
+</head>
+<body>
+<header>
+  <h1>Renew a loan online <span class="badge">TO-BE</span></h1>
+  <div class="meta">JRN-004 · Actor: Library member (PER-001) · Replaces JRN-003 (as-is)</div>
+  <div class="legend">
+    <span><span class="chip">REQ-nnn</span> requirement this step implements</span>
+    <span style="border-left:3px solid var(--pain);padding-left:6px">Pain point</span>
+    <span style="border-left:3px solid var(--tobe);padding-left:6px">Opportunity / improvement</span>
+  </div>
+</header>
+
+<main class="journey" aria-label="Journey stages">
+  <section class="stage" aria-labelledby="s1">
+    <h2 id="s1">1 · Notice</h2>
+    <div class="step" data-trace="REQ-022">
+      <strong>Gets a due-date reminder</strong>
+      <span class="touch">Email, 3 days before due</span>
+      <div class="chips"><span class="chip">REQ-022</span></div>
+      <div class="opp">Reminder links straight to renewal</div>
+    </div>
+  </section>
+
+  <section class="stage" aria-labelledby="s2">
+    <h2 id="s2">2 · Renew</h2>
+    <div class="step" data-trace="REQ-021">
+      <strong>Opens "My loans" and selects Renew</strong>
+      <span class="touch">Web or mobile</span>
+      <div class="chips"><span class="chip">REQ-021</span></div>
+    </div>
+    <div class="step" data-trace="REQ-021">
+      <strong>System checks the limit and reservations</strong>
+      <span class="touch">Automatic</span>
+      <div class="chips"><span class="chip">REQ-021</span></div>
+      <svg width="200" height="44" role="img" aria-labelledby="d1t">
+        <title id="d1t">Decision: renewals under 2 and no reservation</title>
+        <polygon points="100,2 198,22 100,42 2,22" fill="none" stroke="currentColor"/>
+        <text x="100" y="26" font-size="11" text-anchor="middle" fill="currentColor">≤2 renewals &amp; not reserved?</text>
+      </svg>
+      <div class="pain">Refusal must say why (limit or reservation)</div>
+    </div>
+  </section>
+
+  <section class="stage" aria-labelledby="s3">
+    <h2 id="s3">3 · Confirm</h2>
+    <div class="step" data-trace="REQ-021,REQ-023">
+      <strong>Sees the new due date</strong>
+      <span class="touch">On screen + email receipt</span>
+      <div class="chips"><span class="chip">REQ-021</span><span class="chip">REQ-023</span></div>
+    </div>
+  </section>
+</main>
+
+<section class="changes" aria-labelledby="chg">
+  <h2 id="chg">Changes from as-is (JRN-003)</h2>
+  <ul>
+    <li>Renewal moves from the counter or phone to self-service.</li>
+    <li>Reservation check is automatic, not manual.</li>
+    <li>The member gets an email receipt with the new due date.</li>
+  </ul>
+</section>
+</body>
+</html>

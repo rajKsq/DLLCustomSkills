@@ -9,7 +9,7 @@ For each section, write:
 ## KAccelerate: specs (step 2)
 
 ### design-api-contract
-Inputs: schemas, WSDLs and callers (facts.md); the AsyncAPI draft in specs/contracts/. Status:
+Inputs: schemas, WSDLs and callers (facts.md); the AsyncAPI draft in docs/api/. Status:
 
 ### map-data
 Inputs: compiled XSLT (migration/export/maps/), map facts, functoids to rewrite. Status:
@@ -52,7 +52,7 @@ Inputs: scores.md, shared maps and schemas, the pilot measures from NOTES. Statu
 ## KIT testing skills
 
 ### set-up-test-framework · design-tests · automate-tests · trace-coverage
-Inputs: specs/contracts/, case examples from cases/ (masked), the replay case tags for trace-coverage. Status:
+Inputs: docs/api/ (contracts), case examples from cases/ (masked), the replay case tags for trace-coverage. Status:
 
 Where the KIT reports live (for write-health-report):
 

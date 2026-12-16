@@ -8,8 +8,10 @@ description: Track the BizTalk to Node.js migration - set-up checklist, where ea
 **The method:** record what BizTalk does, match it, then switch. An interface is done when Node.js returns the same output as BizTalk for the same recorded input, errors included.
 
 **This pack is a reference, not a rulebook.** Adapt it to the project. It supplies the BizTalk-specific work and the parity evidence, and it works alongside two other sets of skills:
-- **KAccelerate skills.** Twenty skills that already exist, in the plugins `ks-ba`, `ks-fde`, `ks-product` and `ks-ops`. They cover contracts, specs, decisions, design, building and release.
-- **KIT testing skills.** Four skills that come separately from the KIT team: `set-up-test-framework`, `design-tests`, `automate-tests` and `trace-coverage`.
+- **KAccelerate skills.** Twenty skills from the plugins `ks-ba`, `ks-fde`, `ks-product` and `ks-ops`. They cover contracts, specs, decisions, design, building and release.
+- **KIT testing skills.** Four skills: `set-up-test-framework`, `design-tests`, `automate-tests` and `trace-coverage`. If the KIT team sets the repo up as a KIT project, their `ks-kit` skills take over.
+
+This pack installs all 24, adapted from KAccelerate to run in Copilot; `tools/kaccelerate/COPILOT.md` says how they run here and what each takes from the migration.
 
 People do what no skill can: grant access, approve, decide, switch traffic.
 
@@ -37,7 +39,7 @@ This step is **tracking, not granting**. Only people grant access.
    - `tools/bt2node/` exists, and `node --version` is 20 or later.
    - `npm test --prefix tools/bt2node` passes.
    - `migration/` exists.
-2. **Check the other skills are installed.** Look in `.github/skills/` and `.claude/skills/` for the 24 skill names in the table above: 20 KAccelerate, 4 KIT. List any that are missing, and who provides them (the KAccelerate owners, or the KIT team). Check that no names collide with this pack's skills.
+2. **Check the other skills.** The 24 KAccelerate and KIT skills in the table above should be in `.github/skills/` and `.claude/skills/`, with `tools/kaccelerate/`. If the team has the real KAccelerate plugins in Claude Code, they should use those and reinstall with `--without-kaccelerate`, so no skill is listed twice. If the repo is a KIT project (`kit.project.yaml`), the KIT team's skills take over testing.
 3. **List what's still missing, once, in one list.**
    - BizTalk source and binding exports
    - read access to the management and tracking databases

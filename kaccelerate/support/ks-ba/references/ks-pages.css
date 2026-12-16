@@ -1,0 +1,63 @@
+/* K-Square house style for the master repo's visual pages (journeys, process maps, the as-is and to-be view).
+   One copy per project, at artifacts/_shared/ks-pages.css: pages link it, they never carry a copy of it.
+   The org's source is ks-ba's references/ks-pages.css; a project that changes its copy keeps its own. */
+:root { --ink:#1f2933; --muted:#52606d; --line:#cbd2d9; --bg:#ffffff; --panel:#f5f7fa;
+        --tobe:#0b6e4f; --asis:#8a5a00; --pain:#a61b1b; --chip:#e4e7eb; }
+@media (prefers-color-scheme: dark) {
+  :root { --ink:#e4e7eb; --muted:#9aa5b1; --line:#3e4c59; --bg:#1f2933; --panel:#28323d;
+          --tobe:#3ebd93; --asis:#f0b429; --pain:#f29b9b; --chip:#3e4c59; }
+}
+* { box-sizing: border-box; }
+body { margin:0; padding:24px 16px; font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+       color:var(--ink); background:var(--bg); }
+header { max-width:1100px; margin:0 auto 20px; }
+h1 { font-size:22px; margin:0 0 6px; }
+.badge { display:inline-block; padding:2px 10px; border-radius:999px; font-weight:600; font-size:13px;
+         border:2px solid var(--tobe); color:var(--tobe); }
+.meta { color:var(--muted); font-size:13px; margin-top:6px; }
+.legend { display:flex; flex-wrap:wrap; gap:12px; font-size:13px; color:var(--muted); margin-top:10px; }
+.journey { max-width:1100px; margin:0 auto; display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; }
+.stage { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; }
+.stage h2 { font-size:15px; margin:0 0 8px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
+.step { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:10px; margin-bottom:10px; }
+.step strong { display:block; }
+.touch { font-size:13px; color:var(--muted); }
+.chips { margin-top:6px; }
+.chip { display:inline-block; font:12px ui-monospace, monospace; background:var(--chip); border-radius:4px;
+        padding:1px 6px; margin-right:4px; }
+.pain, .opp { font-size:13px; margin-top:6px; padding-left:8px; border-left:3px solid; }
+.pain { border-color:var(--pain); }
+.opp  { border-color:var(--tobe); }
+.changes { max-width:1100px; margin:20px auto 0; background:var(--panel); border:1px solid var(--line);
+           border-radius:10px; padding:12px 16px; }
+.changes h2 { font-size:16px; margin:0 0 6px; }
+svg { display:block; margin-top:6px; }
+
+/* process maps: one lane per actor or system */
+.lanes { max-width:1100px; margin:0 auto; display:grid; gap:10px; }
+.lane { display:grid; grid-template-columns:150px 1fr; gap:10px; background:var(--panel); border:1px solid var(--line);
+        border-radius:10px; padding:10px; }
+.lane > h2 { font-size:14px; margin:0; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+.lane .steps { display:flex; flex-wrap:wrap; gap:10px; align-items:stretch; }
+.lane .step { margin:0; min-width:170px; flex:1 1 170px; }
+.step.system { border-style:dashed; }
+.step.decision { border-color:var(--asis); }
+.step.proposed::after { content:"proposed"; font-size:11px; color:var(--muted); display:block; margin-top:4px; }
+.arrow { align-self:center; color:var(--muted); }
+.badge.asis { border-color:var(--asis); color:var(--asis); }
+/* as-is and to-be side by side, summary cards and the gap table */
+.pair { max-width:1100px; margin:0 auto 20px; display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:14px; }
+.cards { max-width:1100px; margin:0 auto 20px; display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; }
+.card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; }
+.card b { display:block; font-size:22px; }
+section.block { max-width:1100px; margin:0 auto 20px; }
+section.block > h2 { font-size:17px; margin:0 0 8px; }
+table { width:100%; border-collapse:collapse; font-size:14px; }
+th, td { text-align:left; vertical-align:top; padding:6px 8px; border-bottom:1px solid var(--line); }
+th { color:var(--muted); font-weight:600; background:var(--panel); }
+.sev-high { color:var(--pain); font-weight:600; }
+.sev-medium { color:var(--asis); font-weight:600; }
+.sev-low { color:var(--muted); }
+.must, .should, .could, .wont { font:12px ui-monospace, monospace; padding:1px 6px; border-radius:4px; background:var(--chip); }
+.must { outline:1px solid var(--tobe); }
+@media print { body { padding:0; } .stage, .lane, .card, .changes { break-inside:avoid; } }

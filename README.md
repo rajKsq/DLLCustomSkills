@@ -8,16 +8,22 @@ Start with `VERIFY-ON-SITE.md`: what has been tested, and what must be confirmed
 
 ## Scope: this pack, KAccelerate and KIT
 
-The approved approach names 24 K-Square skills. They come from two places, and this pack duplicates neither:
+The approved approach names 24 K-Square skills. They come from two places:
 
 | Set | Skills | Who provides them |
 |---|---|---|
-| **KAccelerate** (20, already available) | `ks-ba` (9): `map-data`, `catalogue-rules`, `map-states`, `write-decision-table`, `map-as-is-to-be`, `track-decisions`, `extract-requirements`, `create-stories`, `plan-data-migration` · `ks-fde` (8): `design-api-contract`, `design-solution`, `write-adr`, `design-deployment`, `review-security`, `build-story`, `review-code`, `audit-nfrs` · `ks-product` (1): `plan-waves` · `ks-ops` (2): `set-up-pipeline`, `plan-release` | The KAccelerate owners |
-| **KIT testing** (4, come separately) | `set-up-test-framework`, `design-tests`, `automate-tests`, `trace-coverage` (the approach lists them under `ks-fde`) | The KIT team |
+| **KAccelerate** (20) | `ks-ba` (9): `map-data`, `catalogue-rules`, `map-states`, `write-decision-table`, `map-as-is-to-be`, `track-decisions`, `extract-requirements`, `create-stories`, `plan-data-migration` · `ks-fde` (8): `design-api-contract`, `design-solution`, `write-adr`, `design-deployment`, `review-security`, `build-story`, `review-code`, `audit-nfrs` · `ks-product` (1): `plan-waves` · `ks-ops` (2): `set-up-pipeline`, `plan-release` | KAccelerate (the K-Square delivery platform) |
+| **KIT testing** (4) | `set-up-test-framework`, `design-tests`, `automate-tests`, `trace-coverage` (the approach lists them under `ks-fde`) | KAccelerate's `ks-fde`; the KIT team's `ks-kit` takes over in a KIT project |
 
 Plugin assignments are as the approach document lists them.
 
-**This pack** builds what the approach marks *to build*, and hands the rest to those skills through a `handoff.md` per interface:
+**All 24 ship with this pack, adapted to run in GitHub Copilot** (and in Claude Code without the plugins). `kaccelerate/sync.mjs` pulls them from KAccelerate (`Ksquare-Solutions-And-Accelerators/KSquare-Delivery-Platform`) and makes only mechanical changes:
+- the Claude-only `${CLAUDE_SKILL_DIR}` paths are rewritten to `tools/kaccelerate/<plugin>/`
+- each skill gets a pointer to `tools/kaccelerate/COPILOT.md`, which maps the Claude-specific steps (hooks, subagents, connectors, Cowork, the platform) and says what each skill takes from the migration
+
+The skill text itself stays KAccelerate's, so updates come from KAccelerate: re-run `node kaccelerate/sync.mjs <checkout>`, then reinstall. The pinned commit is in `kaccelerate/SOURCE.json`. Teams with the real KAccelerate plugins in Claude Code install with `--without-kaccelerate`.
+
+**This pack's own skills** build what the approach marks *to build*, and hand the rest to those skills through a `handoff.md` per interface:
 
 | Approach item | This pack |
 |---|---|
@@ -35,7 +41,8 @@ People do what no skill can: grant access, approve expected results and designs,
 ## What's inside
 
 ```
-skills/            10 skills, one source for Claude Code (.claude/skills) and Copilot (.github/skills)
+skills/            10 migration skills, one source for Claude Code (.claude/skills) and Copilot (.github/skills)
+kaccelerate/       the 24 KAccelerate and KIT testing skills, adapted (skills/, support/, COPILOT.md, sync.mjs, SOURCE.json)
 tools/bt2node/     bin/bt2node.mjs (Node CLI, no dependencies) · powershell/ (BizTalk side) · docs/ · test/ (33 tests)
 templates/         AGENTS.md block, migration/ workspace (STATUS, decisions, interface template), CI gate templates
 playbook.html      the developer skill map (process, who does what, each skill and why)
@@ -51,7 +58,7 @@ npm test --prefix C:\path\to\migration-repo\tools\bt2node
 ```
 
 **What the installer does:**
-- Puts the skills in `.github/skills/` (Copilot) and `.claude/skills/` (Claude Code), and the toolkit in `tools/bt2node/`.
+- Puts the 34 skills in `.github/skills/` (Copilot) and `.claude/skills/` (Claude Code), the toolkit in `tools/bt2node/`, the KAccelerate references and scripts in `tools/kaccelerate/`, and `ks-trace-lite` in `.ks/bin/` (kept if the repo has its own).
 - Adds a block to `AGENTS.md`, and makes `CLAUDE.md` import it.
 - Creates `migration/` without overwriting anything already there.
 - Records what it installed in `.bt2node-install.json`. On upgrade it updates unchanged files, keeps files your team changed (use `--force` to overwrite them), and removes files the pack no longer ships.
@@ -59,14 +66,14 @@ npm test --prefix C:\path\to\migration-repo\tools\bt2node
 **Using it in each tool:**
 - **GitHub Copilot.** Use Copilot Chat in **Agent** mode in VS Code, or the Copilot CLI. Allow terminal commands for `node` and `powershell`. If Copilot lists each skill twice (it may read `.claude/skills` as well), reinstall with `--copilot-only` on Copilot-only teams. Copilot's cloud agent can't run the BizTalk-side scripts. The skills tell it to hand those commands to a person.
 - **Claude Code.** Open the repository. To cut down on permission prompts, allow `node tools/bt2node/bin/bt2node.mjs *` in the project's Claude Code permission settings.
-- **KAccelerate and KIT skills** are installed by their owners. `migration-guide` checks for all 24 in step 0.
+- **KAccelerate and KIT skills** come with the pack. Use `--without-kaccelerate` if the team runs the real plugins. Their scripts need Python 3 (standard library).
 - **Microsoft's Migration Agent** (VS Code) is optional, and used for discovery only. `survey-biztalk` uses it as a cross-check.
 
 ## Where things run
 
 | Where | Runs |
 |---|---|
-| Developer machines and CI | The assistant, the `bt2node` CLI, the mock, and the Node.js services under test |
+| Developer machines and CI | The assistant, the `bt2node` CLI, the mock, the KAccelerate scripts (Python 3), and the Node.js services under test |
 | A **runner** inside the client network | Windows PowerShell 5.1 with the BizTalk admin tools, plus Node.js 20+. Best is a non-production BizTalk server, because the instance and health scripts use local WMI and event logs. The BizTalk-side scripts run here: export, baselines, health, repointing send ports. Raw production data stays here and is masked before anything leaves. |
 
 ## Toolkit

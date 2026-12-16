@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BizTalk to Node.js skill map</title>
-<meta name="claude:search" content="A plain reference for developers on the BizTalk to Node.js migration. It restates the agreed ten-step process, lists the skills it needs split into those already in KAccelerate, those coming with KIT, and those built for this migration, and explains what each skill does and why, based on the approach document. Meant to be adapted, not set in stone.">
+<meta name="claude:search" content="A plain reference for developers on the BizTalk to Node.js migration. It restates the agreed ten-step process, lists the skills it needs split into those from KAccelerate, the KIT testing skills, and those built for this migration, and explains what each skill does and why, based on the approach document. Meant to be adapted, not set in stone.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -66,8 +66,8 @@ footer{max-width:980px;margin:0 auto;padding:0 max(4vw,16px) 40px;color:var(--mu
   <h2>The skills it needs: 34 in three groups</h2>
   <p>The approach names the K-Square delivery skills it relies on, and marks five pieces as <i>to build</i>. Together that is 34 skills:</p>
   <div class="counts">
-    <div><b>20</b><span class="tag ka">Already in KAccelerate</span><br><span>The approach's delivery skills from the ks-ba, ks-fde, ks-product and ks-ops plugins.</span></div>
-    <div><b>4</b><span class="tag kit">KIT</span><br><span>The testing skills. They come separately, from the KIT team.</span></div>
+    <div><b>20</b><span class="tag ka">KAccelerate</span><br><span>The approach's delivery skills from the ks-ba, ks-fde, ks-product and ks-ops plugins. Included in the pack, adapted for Copilot.</span></div>
+    <div><b>4</b><span class="tag kit">KIT</span><br><span>The testing skills. Included in the pack too; KIT's own skills take over in a KIT project.</span></div>
     <div><b>10</b><span class="tag ours">Built for this migration</span><br><span>The approach's <i>to build</i> items, plus three skills that fill gaps. Each one hands off to the others.</span></div>
   </div>
   <p class="muted" style="font-size:14px">The approach calls all the K-Square skills "KIT skills". On this page, <b>KIT</b> means only the four testing skills that come with KIT. Everything else is <b>KAccelerate</b>.</p>
@@ -85,22 +85,22 @@ footer{max-width:980px;margin:0 auto;padding:0 max(4vw,16px) 40px;color:var(--mu
     <tbody id="ours"></tbody>
   </table></div>
 
-  <h2>Skills already in KAccelerate: what each does here</h2>
-  <p>Use these as they are. The approach names each one at the step shown. They run in Copilot once they are loaded into <code>.github/skills</code>, which is part of step 0.</p>
+  <h2>KAccelerate skills: what each does here</h2>
+  <p>The approach names each one at the step shown. The pack includes them, taken from KAccelerate and adapted to run in GitHub Copilot: the skill text stays KAccelerate's, and <code>tools/kaccelerate/COPILOT.md</code> explains how their Claude-specific steps map, and what each takes from the migration. Teams that already run the KAccelerate plugins in Claude Code can use those instead.</p>
   <div class="scroll"><table class="stack">
     <thead><tr><th>Skill</th><th>Plugin</th><th>Step</th><th>What it does in this process</th></tr></thead>
     <tbody id="ka"></tbody>
   </table></div>
 
-  <h2>KIT skills (coming separately): what each does here</h2>
-  <p>The KIT team delivers these. Our skills hand them the specs, the case examples and the UI journeys, and read their results back for the health report.</p>
+  <h2>KIT testing skills: what each does here</h2>
+  <p>KAccelerate's four testing skills, included in the pack the same way. If the KIT team sets the repo up as a KIT project, their own skills take over. Our skills hand them the specs, the case examples and the UI journeys, and read their results back for the health report.</p>
   <div class="scroll"><table class="stack">
     <thead><tr><th>Skill</th><th>Step</th><th>What it does in this process</th></tr></thead>
     <tbody id="kit"></tbody>
   </table></div>
 
-  <h2>Where to find the built skills</h2>
-  <p>They are in the <code>biztalk-to-node-skills</code> pack, together with a small toolkit (<code>tools/bt2node</code>) that does the mechanical work: inventory, capture, mock back ends, replay, comparison and masking. <code>node install.mjs &lt;repo&gt;</code> puts the skills where Claude Code and GitHub Copilot both find them. The pack's README has the details. Like everything on this page, treat it as a starting point and change it to suit your project.</p>
+  <h2>Where to find the skills</h2>
+  <p>All 34 are in the <code>biztalk-to-node-skills</code> pack: our 10, the 24 from KAccelerate, and a small toolkit (<code>tools/bt2node</code>) that does the mechanical work: inventory, capture, mock back ends, replay, comparison and masking. <code>node install.mjs &lt;repo&gt;</code> puts the skills where Claude Code and GitHub Copilot both find them. The pack's README has the details. Like everything on this page, treat it as a starting point and change it to suit your project.</p>
 </main>
 <footer>A reference based on the agreed solution approach. Adapt it to your project's needs and constraints.</footer>
 
@@ -110,7 +110,7 @@ const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'
 const process=[
 ['0','Get access and set up the tools','Gather BizTalk source, binding exports, database read access and a non-production BizTalk environment; create the repo; load the skills into Copilot.','All access is granted and Copilot runs the skills'],
 ['1','List and score every interface','Health Monitor run, exports, an inventory with volumes, cross-checked with Microsoft’s Migration Agent.','Every interface is listed and scored 1–5'],
-['2','Pull contracts from the code','Schemas to JSON Schema, WSDL to OpenAPI, bindings to AsyncAPI, maps to XSLT and mapping sheets, orchestrations to rules and state models; count scripting and custom functoids.','Draft contracts in specs/contracts; RUL, STA and MAP files written'],
+['2','Pull contracts from the code','Schemas to JSON Schema, WSDL to OpenAPI, bindings to AsyncAPI, maps to XSLT and mapping sheets, orchestrations to rules and state models; count scripting and custom functoids.','Draft contracts in docs/api; RUL, STA and MAP files written'],
 ['3','Record real traffic','From the tracking database, at the endpoints, and from UI journeys; mask personal data; record volumes, response times and error rates.','Every interface has real input/output pairs and a baseline'],
 ['4','Turn recordings into tests','Replay tests proven against BizTalk, contract tests, UI tests, and a health report of today’s system.','Every interface has a passing replay suite; the client has the health report'],
 ['5','Settle every gap with the client','Dead code, undocumented behaviour and bugs, each decided by the client.','The client signs off the contracts and rules'],
@@ -148,7 +148,7 @@ const ours=[
 document.getElementById('ours').innerHTML=ours.map(r=>`<tr><td class="n"><span class="tag ours">${esc(r[0])}</span></td><td>${esc(r[1])}</td><td>${esc(r[2])}</td><td class="why">${r[3]}</td></tr>`).join('');
 
 const ka=[
-['design-api-contract','ks-fde','2','Turns the schemas and WSDLs (from extract-biztalk) into JSON Schema and OpenAPI 3.1 contracts in specs/contracts.'],
+['design-api-contract','ks-fde','2','Turns the schemas and WSDLs (from extract-biztalk) into JSON Schema and OpenAPI 3.1 contracts in docs/api.'],
 ['map-data','ks-ba','2','Writes the field-by-field mapping sheet (MAP file) for each BizTalk map.'],
 ['catalogue-rules','ks-ba','2','Writes the business rules found in orchestrations and rule policies as a rules catalogue (RUL file).'],
 ['map-states','ks-ba','2','Writes the status models found in orchestrations (STA file).'],

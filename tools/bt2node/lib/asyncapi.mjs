@@ -1,6 +1,6 @@
 // Draft an AsyncAPI 3.0 document for one BizTalk application from inventory.json.
 // It records what BizTalk does today (channels, directions, routing filters); people refine names,
-// payload schemas (from specs/contracts) and the target messaging design.
+// payload schemas (from the contracts folder, docs/api/) and the target messaging design.
 
 const q = (s) => JSON.stringify(String(s ?? ''));
 const id = (s) => String(s).replace(/[^A-Za-z0-9_]/g, '_');

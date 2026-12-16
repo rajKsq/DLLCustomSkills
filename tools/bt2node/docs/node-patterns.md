@@ -1,6 +1,6 @@
 # BizTalk part → Node.js pattern
 
-The first rows (orchestration, receive location, send port, correlation set, map, suspended message) are the approach's step 6 table, which the client approved. The rest are extensions, to be agreed in the design. The project's own design and ADRs (`specs/adr/`) override this table where they differ. Update both after the pilot.
+The first rows (orchestration, receive location, send port, correlation set, map, suspended message) are the approach's step 6 table, which the client approved. The rest are extensions, to be agreed in the design. The project's own design and ADRs (`docs/architecture/adr/`) override this table where they differ. Update both after the pilot.
 
 **Error outcomes.** Where BizTalk suspends a message, the Node.js service dead-letters it. For parity checks, the `node` target's `outcomeCommand` reports a dead-lettered message as `{"status":"suspended"}`, so `check` can compare error outcomes (see `formats.md`).
 

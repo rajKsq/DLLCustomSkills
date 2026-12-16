@@ -1,12 +1,16 @@
 #!/usr/bin/env node
 // Install the BizTalk → Node.js skill pack into a repository, for both Claude Code and GitHub Copilot.
 //
-//   node install.mjs <target-repo> [--force] [--claude-only | --copilot-only]
+//   node install.mjs <target-repo> [--force] [--claude-only | --copilot-only] [--without-kaccelerate]
 //
 // Copies:
 //   skills/*            -> <repo>/.github/skills/   (GitHub Copilot: VS Code agent mode, Copilot CLI, coding agent)
 //                       -> <repo>/.claude/skills/   (Claude Code)
 //   tools/bt2node/      -> <repo>/tools/bt2node/    (the toolkit; test/ included so it can self-check)
+//   kaccelerate/skills/* -> beside the pack's skills: the 24 KAccelerate and KIT testing skills the approach names,
+//                          adapted for Copilot (skip with --without-kaccelerate when the KAccelerate plugins are installed)
+//   kaccelerate/support/ -> <repo>/tools/kaccelerate/ (their references, scripts, COPILOT.md, NOTICE);
+//                          ks-trace-lite -> <repo>/.ks/bin/ (kept if the repo already has its own)
 //   AGENTS.md           block added or refreshed between <!-- bt2node:start --> and <!-- bt2node:end -->
 //   CLAUDE.md           created with "@AGENTS.md" if missing; the import is added if not there
 //   migration/          created from templates if missing (existing files are never overwritten)
@@ -25,9 +29,10 @@ const target = args.find(a => !a.startsWith('--'));
 const force = args.includes('--force');
 const claudeOnly = args.includes('--claude-only');
 const copilotOnly = args.includes('--copilot-only');
+const withKaccelerate = !args.includes('--without-kaccelerate') && existsSync(join(here, 'kaccelerate', 'skills'));
 
 if (!target) {
-  console.log('usage: node install.mjs <target-repo> [--force] [--claude-only | --copilot-only]');
+  console.log('usage: node install.mjs <target-repo> [--force] [--claude-only | --copilot-only] [--without-kaccelerate]');
   process.exit(2);
 }
 const repo = resolve(target);
@@ -38,6 +43,9 @@ if (!existsSync(join(repo, '.git')) && !force) {
 }
 
 const skills = readdirSync(join(here, 'skills'));
+const kSkills = withKaccelerate ? readdirSync(join(here, 'kaccelerate', 'skills')) : [];
+const clash = kSkills.filter(s => skills.includes(s));
+if (clash.length) { console.error(`skill names in both sets: ${clash.join(', ')}`); process.exit(2); }
 const log = (m) => console.log(`  ${m}`);
 console.log(`Installing bt2node skill pack into ${repo}`);
 
@@ -50,8 +58,8 @@ const next = {};
 const kept = [], removed = [];
 const sha = (p) => createHash('sha256').update(readFileSync(p)).digest('hex');
 const walk = (d) => readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]);
-function installTree(fromDir, toRel) {
-  for (const src of walk(fromDir)) {
+function installTree(fromDir, toRel, only) {
+  for (const src of only ? [join(fromDir, only)] : walk(fromDir)) {
     const rel = join(toRel, relative(fromDir, src)).replace(/\\/g, '/');
     const dest = join(repo, rel);
     const incoming = sha(src);
@@ -67,14 +75,29 @@ function installTree(fromDir, toRel) {
 }
 for (const dest of [!claudeOnly && '.github/skills', !copilotOnly && '.claude/skills'].filter(Boolean)) {
   for (const s of skills) installTree(join(here, 'skills', s), `${dest}/${s}`);
-  log(`${skills.length} skills -> ${dest}/`);
+  for (const s of kSkills) installTree(join(here, 'kaccelerate', 'skills', s), `${dest}/${s}`);
+  log(`${skills.length} migration skills${kSkills.length ? ` + ${kSkills.length} KAccelerate/KIT skills` : ''} -> ${dest}/`);
 }
 installTree(join(here, 'tools', 'bt2node'), 'tools/bt2node');
 log('toolkit -> tools/bt2node/');
+if (withKaccelerate) {
+  const sup = join(here, 'kaccelerate', 'support');
+  for (const e of readdirSync(sup, { withFileTypes: true })) {
+    if (e.name === 'bin') continue;
+    if (e.isDirectory()) installTree(join(sup, e.name), `tools/kaccelerate/${e.name}`);
+    else installTree(sup, 'tools/kaccelerate', e.name);
+  }
+  if (existsSync(join(sup, 'bin'))) installTree(join(sup, 'bin'), '.ks/bin');
+  log('KAccelerate references and scripts -> tools/kaccelerate/ (read tools/kaccelerate/COPILOT.md); ks-trace-lite -> .ks/bin/');
+}
 for (const [rel, h] of Object.entries(prev)) {
   if (next[rel]) continue;
   const p = join(repo, rel);
-  if (existsSync(p) && sha(p) === h) { rmSync(p); removed.push(rel); } else if (existsSync(p)) kept.push(`${rel} (no longer shipped; changed locally, left in place)`);
+  if (existsSync(p) && sha(p) === h) {
+    rmSync(p); removed.push(rel);
+    // remove folders left empty (an empty skill folder would still be listed by some assistants)
+    for (let d = dirname(p); d.length > repo.length && existsSync(d) && readdirSync(d).length === 0; d = dirname(d)) rmSync(d, { recursive: true });
+  } else if (existsSync(p)) kept.push(`${rel} (no longer shipped; changed locally, left in place)`);
 }
 writeFileSync(manifestPath, JSON.stringify({ installedAt: new Date().toISOString(), files: next }, null, 2));
 if (removed.length) log(`removed ${removed.length} file(s) no longer in the pack`);
